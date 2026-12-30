@@ -71,6 +71,7 @@ describe('lib/adapters 与 lib/checkin', () => {
     const jsonRes = (status, body) => ({
       status,
       ok: status >= 200 && status < 300,
+      text: async () => JSON.stringify(body),
       json: async () => body,
     })
     try {
@@ -122,6 +123,7 @@ describe('lib/adapters 与 lib/checkin', () => {
     const jsonRes = (status, body) => ({
       status,
       ok: status >= 200 && status < 300,
+      text: async () => JSON.stringify(body),
       json: async () => body,
     })
     const calls = []
@@ -423,6 +425,52 @@ describe('lib/adapters 与 lib/checkin', () => {
       const missing = await workbuddy.fetchBalance({ cookie: 'a=b' })
       assert.equal(missing.ok, false)
       assert.match(missing.message, /TotalCredits/)
+    } finally {
+      browser.getSharedBrowser = realGetSharedBrowser
+    }
+  })
+
+  it('workbuddy 签到映射成功、已签到、cookie 过期、缺凭证,并过滤畸形 cookie 片段', async () => {
+    const realGetSharedBrowser = browser.getSharedBrowser
+    // 假浏览器上下文:记录写入的 cookie,按状态返回签到响应
+    const fakeBrowser = (status, body, record) => async () => ({
+      newContext: async () => ({
+        addCookies: async (cookies) => { if (record) record.cookies = cookies },
+        request: { post: async () => ({ status: () => status, json: async () => body }) },
+        close: async () => {},
+      }),
+    })
+    try {
+      const record = {}
+
+      // 1. 签到成功:返回积分与连续天数
+      browser.getSharedBrowser = fakeBrowser(200, { credit: 5, streak_days: 3 }, record)
+      const okRes = await workbuddy.checkin({ cookie: 'a=b; junk; c=d=; =bad' })
+      assert.equal(okRes.ok, true)
+      assert.match(okRes.message, /5 积分/)
+      assert.match(okRes.message, /连续 3 天/)
+      assert.deepEqual(record.cookies.map((c) => c.name), ['a', 'c'], '应过滤畸形 cookie 片段')
+      assert.equal(record.cookies[0].value, 'b')
+      assert.equal(record.cookies[1].value, 'd=')
+
+      // 2. 已签到:HTTP 400 + 已签到文案按成功(already)处理
+      browser.getSharedBrowser = fakeBrowser(400, { message: '今日已签到' })
+      const already = await workbuddy.checkin({ cookie: 'a=b' })
+      assert.equal(already.ok, true)
+      assert.equal(already.already, true)
+
+      // 3. cookie 过期
+      browser.getSharedBrowser = fakeBrowser(401, {})
+      const expired = await workbuddy.checkin({ cookie: 'a=b' })
+      assert.equal(expired.ok, false)
+      assert.equal(expired.expired, true)
+
+      // 4. 缺 cookie:直接返回,不拉起浏览器
+      let launched = false
+      browser.getSharedBrowser = async () => { launched = true; return {} }
+      const missing = await workbuddy.checkin({ cookie: '' })
+      assert.equal(missing.ok, false)
+      assert.equal(launched, false, '缺少 cookie 时不应拉起浏览器')
     } finally {
       browser.getSharedBrowser = realGetSharedBrowser
     }

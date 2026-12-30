@@ -224,4 +224,19 @@ function main() {
   process.exitCode = 1
 }
 
-main()
+if (require.main === module) {
+  main()
+}
+
+module.exports = {
+  decryptTraeStorageValue,
+  storageCandidates,
+  extractDeviceId,
+  encryptionType,
+  xorSalt,
+  HEADER_AES,
+  HEADER_AES_PRIVATE,
+  SALT_A,
+  SALT_B,
+  AUTH_STORAGE_KEY,
+}

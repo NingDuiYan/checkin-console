@@ -52,11 +52,39 @@ describe('server HTTP API 集成测试', () => {
     return { status: res.status, data }
   }
 
-  it('静态页面与拆分资源正常返回', async () => {
+  it('静态页面与拆分资源正常返回,并带基础安全响应头', async () => {
     for (const file of ['/', '/app.css', '/app.js']) {
       const res = await fetch(`${baseUrl}${file}`)
       assert.equal(res.status, 200, `${file} 应返回 200`)
     }
+    const res = await fetch(`${baseUrl}/api/health`)
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
+    assert.equal(res.headers.get('x-frame-options'), 'DENY')
+  })
+
+  it('账号列表脱敏文本随凭证更新变化且不暴露明文', async () => {
+    const add = await reqJson('/api/accounts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ platform: 'trae', name: '脱敏号', credential: { token: 'short' } }),
+    })
+    assert.equal(add.status, 200)
+    let item = (await reqJson('/api/accounts')).data.find((a) => a.id === add.data.id)
+    assert.match(item.credentialMasked, /共 5 字符/)
+    assert.ok(!item.credentialMasked.includes('short'))
+
+    const upd = await reqJson(`/api/accounts/${add.data.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential: { token: 'much_longer_token_123' } }),
+    })
+    assert.equal(upd.status, 200)
+    item = (await reqJson('/api/accounts')).data.find((a) => a.id === add.data.id)
+    assert.match(item.credentialMasked, /共 21 字符/)
+    assert.ok(!item.credentialMasked.includes('much_longer'))
+    // 清理,避免影响后续用例的账号数量假设
+    assert.equal((await reqJson(`/api/accounts/${add.data.id}`, { method: 'DELETE' })).status, 200)
   })
 
   it('平台列表、添加校验、去重、更新凭证与删除全链路正常', async () => {

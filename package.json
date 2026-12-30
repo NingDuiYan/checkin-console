@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/*.test.js",
+    "test": "node scripts/run-tests.js",
     "check": "node scripts/check-syntax.js",
     "extract:trae": "node scripts/decrypt-token.js",
     "service:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/service/install.ps1",

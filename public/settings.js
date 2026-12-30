@@ -47,11 +47,13 @@ async function saveScheduleSettings(btn) {
   if (btn) { btn.disabled = true; btn.textContent = '保存中...' }
   savingSettings = true
   try {
-    await api('/api/settings', {
+    const r = await api('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ schedule: payload }),
     })
+    // 只回写调度区,不重绘通知表单,避免影响用户正在编辑的通知设置
+    if (r && r.schedule) renderScheduleSettings(r.schedule)
     toast(payload.enabled ? '调度设置已保存并立即生效' : '已暂停自动调度')
     loadNextRun()
   } catch (e) {

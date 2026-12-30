@@ -1,7 +1,7 @@
 # 项目进度与维护记录（PROGRESS.md）
 
 最后更新：2026-12-30  
-当前阶段：**Phase 1.6.6 完成**（性能、安全与代码整洁度优化）  
+当前阶段：**Phase 1.6.8 完成**（收尾项处理与模块测试补齐）  
 开发与协作规范见：[AGENTS.md](./AGENTS.md)
 
 ---
@@ -20,12 +20,38 @@
 - [x] **Phase 1.6.4 — 界面精简与账号改名入口**（2026-12-30 完成）
 - [x] **Phase 1.6.5 — 仓库迁移与隐私清理**（2026-12-30 完成）
 - [x] **Phase 1.6.6 — 性能、安全与整洁度优化**（2026-12-30 完成）
+- [x] **Phase 1.6.7 — 体验、维护性与健壮性二轮优化**（2026-12-30 完成）
+- [x] **Phase 1.6.8 — 收尾项处理与模块测试补齐**（2026-12-30 完成）
 - [ ] **Phase 1.6 — 更多平台适配器与部署体验**（规划中）
 - [ ] **Phase 2 — 多用户公网化（方案 B）**（按需启动，暂缓）
 
 ---
 
 ## 2. 已完成里程碑
+
+### Phase 1.6.8：收尾项处理与模块测试补齐（2026-12-30）
+
+目标：处理第三轮审查剩余的收尾项，补齐此前未覆盖的模块单测。
+
+- **测试入口并行化**（`scripts/run-tests.js`）：不再逐个文件串行 spawn，改为一次性把全部 `*.test.js` 传给 `node --test`，多文件并行执行，仍不依赖 shell 通配符。
+- **WorkBuddy 签到单测与边界修复**（`lib/adapters/workbuddy.js`、`test/adapters.test.js`）：补齐签到成功 / 400 已签到 / 401 过期 / 缺 cookie 分支；`parseCookieString` 过滤没有 `=` 或 name 为空的畸形片段，不再生成错误 cookie。
+- **账号列表接口懒读**（`server.js`）：`GET /api/accounts` 仅当存在缺 `lastCheckin` 的账号时才解析 `history.json` 兜底；仅当存在缺 `credentialMasked` 的旧账号时才一次性加载账号批量补算脱敏文本，常规轮询不再产生无效读盘。
+- **优雅退出完善**（`server.js`）：`startServer().close()` 与 `SIGINT`/`SIGTERM` 处理先断开空闲 keep-alive 连接，再等待 `server.close()` 与 `closeSharedBrowser()` 都完成，3 秒未结束则强制退出兜底，避免退出瞬间截断进行中的签到请求。
+- **模块测试补齐**：`lib/bind/workbuddy.js` 与 `lib/local/trae.js` 改为引用模块对象便于替换注入；`scripts/decrypt-token.js` 导出纯函数并加 `require.main === module` 守卫；新增 `test/bind-workbuddy.test.js`（二维码定位裁剪与回退截图）、`test/local-trae.test.js`（脚本输出解析与失败原因提取）、`test/decrypt-token.test.js`（密文往返、异常密文、设备 ID 回退与命令行输出）。
+- **验证**：`npm run check` 46 个文件通过；`npm test` 15 个套件 84 项全绿；文档同步更新 AGENTS.md / PROGRESS.md。
+
+### Phase 1.6.7：体验、维护性与健壮性二轮优化（2026-12-30）
+
+目标：处理第二轮审查发现的体验、维护性与健壮性问题，补齐对应模块的单测。
+
+- **适配器 HTTP 公共层**（新增 `lib/http.js`）：统一 `fetchJson`（20 秒超时、JSON 解析容错、中文网络错误文案）、`networkError` 与 `isExpiredStatus(401/403)`；`trae` / `qoder` / `zcode` / `minimax` 均改用公共工具（MiniMax 保留手动跟随重定向的请求循环，但复用网络错误包装），删除四份重复的 fetch 样板与超时常量。
+- **余额查询并发去重**（`lib/balance.js`）：复用进行中的查询 Promise——普通查询复用任意进行中任务；`force` 刷新复用进行中的 `force`，遇到普通查询则等待后再强制拉取一次，双击刷新不再重复请求平台。
+- **前端体验修复**（`public/app.js`、`public/settings.js`）：`refresh()` 不再重绘通知/调度表单（改为初始化与保存后局部更新，避免覆盖编辑中的内容）；60 秒账号轮询在列表数据与签到忙碌状态均未变化时跳过整表重绘，避免打断键盘焦点与悬停，出错后清空渲染快照保证恢复重绘。
+- **通知仅在最终结果推送**（`lib/scheduler.js`）：自动签到只在当天收工（全部签成/已签或重试次数用尽）时推送一次汇总，中间轮次失败留给下一次重试，避免同一问题一天收到多条相似推送。
+- **钥匙串写入加固**（`lib/crypto.js`）：首次生成密钥改为临时文件 + rename 原子写入；已存在的钥匙串损坏或密钥长度异常时保留原文件不覆盖（避免丢旧密钥导致旧密文永久不可解），明确告警并暂退明文保存。
+- **列表接口免解密与安全头**（`lib/accounts.js`、`lib/store.js`、`server.js`）：凭证脱敏文本 `credentialMasked` 随新增/更新凭证写入账号，`GET /api/accounts` 改用 `loadAccountsMeta()` 返回列表，旧账号缺失时按单账号补算；所有响应附加 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY`。
+- **测试补齐与跨平台入口**：新增 `test/balance.test.js`、`test/crypto.test.js`、`test/notify.test.js`、`test/util.test.js`，加强 `scheduler.start()` 幂等断言（实际统计定时器创建/清理次数）并覆盖最终结果推送时机；`npm test` 改由 `scripts/run-tests.js` 逐个调用 `node --test`，不依赖 shell 通配符展开（修复 Windows cmd 下通配符不展开导致找不到测试文件的问题）。
+- **验证**：`npm run check` 43 个文件通过；`npm test` 12 个套件 72 项全绿；文档同步更新 AGENTS.md / README.md / PROGRESS.md。
 
 ### Phase 1.6.6：性能、安全与整洁度优化（2026-12-30）
 

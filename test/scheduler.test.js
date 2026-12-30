@@ -273,10 +273,72 @@ describe('lib/scheduler', () => {
   })
 
   it('start 重复调用不叠加定时器,stop 后可再次启动', () => {
-    scheduler.start()
-    scheduler.start()
-    scheduler.stop()
-    scheduler.start()
-    scheduler.stop()
+    const realSetInterval = global.setInterval
+    const realClearInterval = global.clearInterval
+    let created = 0
+    let cleared = 0
+    global.setInterval = (...args) => {
+      created += 1
+      return realSetInterval(...args)
+    }
+    global.clearInterval = (...args) => {
+      cleared += 1
+      return realClearInterval(...args)
+    }
+    try {
+      scheduler.start()
+      scheduler.start()
+      assert.equal(created, 1, '重复 start 不应叠加定时器')
+      scheduler.stop()
+      assert.equal(cleared, 1)
+      scheduler.start()
+      scheduler.stop()
+      assert.equal(created, 2, 'stop 后再次 start 应能重新创建定时器')
+    } finally {
+      scheduler.stop()
+      global.setInterval = realSetInterval
+      global.clearInterval = realClearInterval
+    }
+  })
+
+  it('自动重试仅在当天最终结果时推送一次通知', async () => {
+    const realFetch = global.fetch
+    const pushes = []
+    global.fetch = async (url, init) => {
+      pushes.push({ url: String(url), body: String(init?.body || '') })
+      return { status: 200, ok: true, text: async () => 'ok' }
+    }
+    try {
+      adapters.register({
+        id: '_notify_final_mock',
+        name: 'NotifyFinalMock',
+        credentialSchema: [],
+        async checkin() { return { ok: false, expired: true, message: 'mock fail' } },
+      })
+      store.addAccount({ platform: '_notify_final_mock', name: '失败号', credential: {} })
+      store.saveSettings({
+        schedule: { enabled: true, hour: 0, minute: 0, retryIntervalMinutes: 5, maxAttempts: 2 },
+        notify: { onlyFail: false, channels: { serverchan: { sendKey: 'notify_test_key' } } },
+      })
+
+      // 第 1 次尝试:还有重试机会,属于中间轮次,不推送
+      const first = await scheduler.maybeRunDaily()
+      assert.equal(first.length, 1)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      assert.equal(pushes.length, 0, '中间轮次不应推送')
+
+      // 跳过冷却时间,第 2 次达到 maxAttempts:当天收工,推送一次最终汇总
+      const st = store.loadState()
+      store.saveState({ ...st, lastAttemptAt: Date.now() - 60 * 60 * 1000 })
+      await scheduler.maybeRunDaily()
+      for (let i = 0; i < 50 && !pushes.length; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      assert.equal(pushes.length, 1, '次数用尽时应推送最终汇总')
+      assert.match(pushes[0].url, /notify_test_key/)
+      assert.match(decodeURIComponent(pushes[0].body), /有失败/)
+    } finally {
+      global.fetch = realFetch
+    }
   })
 })

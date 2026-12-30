@@ -8,6 +8,8 @@
 let toastTimer = null
 let platforms = []
 let accountsCache = []
+// 上次渲染账号列表时的数据+忙碌状态快照:没变化就跳过整表重绘,避免轮询打断焦点/悬停
+let accountsRenderKey = ''
 // 正在请求签到的账号 ID:轮询重绘时据此保持按钮禁用,避免重复触发
 const checkinBusy = new Set()
 
@@ -139,6 +141,10 @@ async function loadAccounts() {
   try {
     const data = await api('/api/accounts')
     accountsCache = data
+    // 列表数据与签到忙碌状态都没变时跳过重绘,避免 60 秒轮询打断键盘焦点与悬停
+    const renderKey = JSON.stringify([data, [...checkinBusy].sort()])
+    if (renderKey === accountsRenderKey) return
+    accountsRenderKey = renderKey
     if (!data.length) {
       list.innerHTML = '<div class="empty">还没有账号,点上方「添加账号」</div>'
       return
@@ -179,6 +185,8 @@ async function loadAccounts() {
       </div>`
     }).join('')
   } catch (e) {
+    // 出错后清空渲染快照,恢复成功时强制重绘,避免停留在错误提示
+    accountsRenderKey = ''
     list.innerHTML = `<div class="empty">加载失败:${esc(e.message)}</div>`
   }
 }
@@ -276,7 +284,8 @@ async function doRefresh(force) {
   // 只有用户主动点击「刷新」才绕过缓存,初始化与操作后刷新都复用 10 分钟缓存,
   // 避免每次打开页面/添加账号都打一轮平台余额接口
   await loadBalances(force)
-  await Promise.all([loadAccounts(), loadNextRun(), loadSettings()])
+  // 设置区由初始化与保存操作单独刷新,这里不重绘,避免覆盖用户正在编辑的通知/调度表单
+  await Promise.all([loadAccounts(), loadNextRun()])
   if (stamp) {
     const now = new Date()
     const pad = (n) => String(n).padStart(2, '0')
@@ -476,6 +485,7 @@ async function removeAccount(id) {
 }
 
 refresh()
+loadSettings()
 // 定时刷新账号状态,自动签到结束后卡片徽标无需手动刷新页面
 setInterval(() => {
   if (document.hidden) return

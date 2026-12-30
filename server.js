@@ -62,6 +62,13 @@ function createApp() {
     if (isLocalHostHeader(req.headers.host)) return next()
     return res.status(403).json({ error: '已拒绝非本机 Host 的请求' })
   })
+  // 基础安全响应头(页面含内联 onclick,暂不启用严格 CSP)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-Frame-Options', 'DENY')
+    next()
+  })
   app.use(express.static(path.join(__dirname, 'public')))
 
   // 本机同源校验(防 localhost CSRF)
@@ -163,13 +170,22 @@ function createApp() {
 
   /** 账号列表(凭证脱敏) */
   app.get('/api/accounts', (req, res) => {
-    const list = store.loadAccounts()
-    const fallback = accounts.latestHistoryByAccount(list)
+    // 只读元数据不解密凭证;脱敏文本在新增/更新凭证时已落盘,旧账号缺失时再补算
+    const list = store.loadAccountsMeta()
+    // 只有缺少 lastCheckin 的账号才需要读历史兜底,正常状态跳过 history.json 解析
+    const fallback = list.some((a) => !a.lastCheckin)
+      ? accounts.latestHistoryByAccount(list)
+      : new Map()
+    // 旧账号缺少 credentialMasked:一次性加载账号批量补算,避免逐个读文件
+    const missingMasked = list.some((a) => !a.credentialMasked)
+    const maskedById = missingMasked
+      ? new Map(store.loadAccounts().map((a) => [a.id, accounts.maskCredential(a)]))
+      : null
     res.json(list.map((a) => ({
       id: a.id,
       platform: a.platform,
       name: a.name,
-      credentialMasked: accounts.maskCredential(a),
+      credentialMasked: a.credentialMasked || maskedById?.get(a.id) || accounts.maskCredential(a),
       createdAt: a.createdAt,
       updatedAt: a.updatedAt || null,
       lastCheckin: a.lastCheckin || fallback.get(a.id) || null,
@@ -440,6 +456,8 @@ function startServer(options = {}) {
         host,
         close: () => new Promise((res) => {
           scheduler.stop()
+          // 断开空闲 keep-alive 连接,避免 server.close 长时间等待浏览器/客户端的空闲连接
+          server.closeIdleConnections?.()
           server.close(() => {
             lock.releaseInstanceLock()
             res()
@@ -456,22 +474,29 @@ function startServer(options = {}) {
 }
 
 if (require.main === module) {
-  startServer().catch((e) => {
+  /** @type {Awaited<ReturnType<typeof startServer>>|null} */
+  let running = null
+  startServer().then((instance) => {
+    running = instance
+  }).catch((e) => {
     console.error('[server] 启动失败:', e.message)
     process.exit(1)
   })
 
-  // 优雅退出:停掉调度器并关闭共享浏览器,避免 Chromium 进程残留
+  // 优雅退出:停掉调度器、关闭 HTTP 服务与共享浏览器,避免 Chromium 与连接残留
   let shuttingDown = false
   function shutdown() {
     if (shuttingDown) return
     shuttingDown = true
     console.log('[server] 正在退出...')
+    // 兜底:HTTP/浏览器关闭卡住时 3 秒后强制退出
+    setTimeout(() => process.exit(0), 3000).unref()
     scheduler.stop()
     lock.releaseInstanceLock()
-    closeSharedBrowser().finally(() => process.exit(0))
-    // 兜底:浏览器关闭卡住时 3 秒后强制退出
-    setTimeout(() => process.exit(0), 3000).unref()
+    const closeHttp = running ? running.close().catch(() => {}) : Promise.resolve()
+    // 等待进行中的请求自然结束,但不再接受新连接与空转的 keep-alive
+    running?.server.closeIdleConnections?.()
+    Promise.allSettled([closeHttp, closeSharedBrowser()]).finally(() => process.exit(0))
   }
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
