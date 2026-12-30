@@ -98,9 +98,9 @@
 </div>
 
 <!-- 添加账号弹层:选平台 → schema 驱动表单 / 扫码绑定 -->
-<div class="modal-mask" id="addModal">
+<div class="modal-mask" id="addModal" role="dialog" aria-modal="true" aria-labelledby="addModalTitle">
   <div class="modal">
-    <h2>添加账号</h2>
+    <h2 id="addModalTitle">添加账号</h2>
     <div id="addStep1">
       <div class="field"><label>选择平台</label></div>
       <div class="platform-grid" id="platformGrid"></div>
@@ -122,9 +122,9 @@
 </div>
 
 <!-- 更新已有账号弹层:改备注 / 刷新凭证 / 重新扫码 -->
-<div class="modal-mask" id="editModal">
+<div class="modal-mask" id="editModal" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
   <div class="modal">
-    <h2>更新账号</h2>
+    <h2 id="editModalTitle">更新账号</h2>
     <input type="hidden" id="editAccountId">
     <div class="field"><label>备注名</label><input id="editAccountName" placeholder="账号备注名"></div>
     <div id="editFormBody"></div>
@@ -146,9 +146,9 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <!-- 删除确认弹层:替代原生 confirm,保持主题一致 -->
-<div class="modal-mask" id="confirmModal">
+<div class="modal-mask" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
   <div class="modal modal-sm">
-    <h2>删除账号</h2>
+    <h2 id="confirmModalTitle">删除账号</h2>
     <p class="confirm-text" id="confirmText"></p>
     <div class="modal-actions">
       <button class="btn-ghost" onclick="closeConfirm(false)">取消</button>

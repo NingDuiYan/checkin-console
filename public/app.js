@@ -34,11 +34,48 @@ function platformMeta(id) {
   return { name, tagClass: tagClassFor(id) }
 }
 
-/** HTML 转义,防注入(含引号,可用于单/双引号属性) */
+// HTML 转义查表:比每次创建 DOM 节点快,也避免在渲染循环里反复触发解析
+const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+
+/**
+ * HTML 转义,防注入(含引号,可用于单/双引号属性)
+ * @param {*} str
+ * @returns {string}
+ */
 function esc(str) {
-  const div = document.createElement('div')
-  div.textContent = String(str ?? '')
-  return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+  return String(str ?? '').replace(/[&<>"']/g, (c) => ESC_MAP[c])
+}
+
+/** 失败原因展示文案(与后端 lib/checkin.js 的 reason 枚举对应) */
+const REASON_LABEL = {
+  expired: '凭证过期',
+  network: '网络异常',
+  risk: '平台风控',
+  needs_client: '需客户端操作',
+  unknown: '签到失败',
+}
+
+/**
+ * 失败原因对应的人工指引,直接拼在 toast 里告诉用户下一步做什么
+ * @param {string} reason
+ * @returns {string}
+ */
+function reasonHint(reason) {
+  if (reason === 'expired') return '(请点「更新凭证」)'
+  if (reason === 'needs_client') return '(需到对应客户端内操作)'
+  if (reason === 'network') return '(稍后会自动重试)'
+  return ''
+}
+
+/**
+ * 最近一次失败的中文标签
+ * @param {{expired?: boolean, reason?: string}|null} last
+ * @returns {string}
+ */
+function failLabel(last) {
+  if (!last) return REASON_LABEL.unknown
+  if (last.expired) return REASON_LABEL.expired
+  return REASON_LABEL[last.reason] || REASON_LABEL.unknown
 }
 
 /** 显示 toast 提示(清除前一次定时器,防止连续提示被提前隐藏) */
@@ -47,6 +84,9 @@ function toast(msg, isError) {
   el.textContent = msg
   el.style.display = 'block'
   el.classList.toggle('is-error', Boolean(isError))
+  // 错误用 alert 让读屏软件立即播报,普通提示保持礼貌播报
+  el.setAttribute('role', isError ? 'alert' : 'status')
+  el.setAttribute('aria-live', isError ? 'assertive' : 'polite')
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => { el.style.display = 'none' }, 3500)
 }
@@ -89,7 +129,7 @@ function shortTime(iso) {
 function lastCheckinText(last) {
   if (!last || !last.time) return '尚未签到'
   const time = shortTime(last.time)
-  if (!last.ok) return `上次签到 ${time} · ${last.expired ? '凭证过期' : '失败'}`
+  if (!last.ok) return `上次签到 ${time} · ${failLabel(last)}`
   return `上次签到 ${time} · ${last.already ? '今日已签' : '成功'}`
 }
 
@@ -108,7 +148,7 @@ async function loadAccounts() {
       const last = a.lastCheckin
       const isBusy = checkinBusy.has(a.id)
       const badge = last && !last.ok
-        ? `<span class="fail-badge" title="${esc(last.message)}">${last.expired ? '凭证过期' : '签到失败'}</span>`
+        ? `<span class="fail-badge" title="${esc(last.message)}">${esc(failLabel(last))}</span>`
         : ''
       const bal = a.lastBalance
       // 仅展示已查询到余额的账号;未实现余额查询的平台不显示这一行
@@ -231,22 +271,24 @@ function statsHtml(s) {
   }
 
   const kpis = `<div class="stats-kpis">
-    <div class="stats-kpi"><span class="kpi-value">${s.totals.successRate}%</span><span class="kpi-label">成功率</span></div>
-    <div class="stats-kpi"><span class="kpi-value">${s.totals.ok}</span><span class="kpi-label">成功次数</span></div>
+    <div class="stats-kpi"><span class="kpi-value">${s.totals.successRate}%</span><span class="kpi-label">新签成功率</span></div>
+    <div class="stats-kpi"><span class="kpi-value">${s.totals.ok}</span><span class="kpi-label">新签成功</span></div>
+    <div class="stats-kpi"><span class="kpi-value skip">${s.totals.already}</span><span class="kpi-label">已签到</span></div>
     <div class="stats-kpi"><span class="kpi-value fail">${s.totals.fail}</span><span class="kpi-label">失败次数</span></div>
     <div class="stats-kpi"><span class="kpi-value">${s.totals.total}</span><span class="kpi-label">总次数</span></div>
   </div>`
 
-  // 柱高按当天总次数占最大值的比例,绿色部分表示成功占比
+  // 柱高按当天总次数占最大值的比例;底部绿色是新签成功,中间灰色是「今日已签到」
   const maxTotal = Math.max(1, ...s.daily.map((d) => d.total))
   const bars = s.daily.map((d, i) => {
     const totalHeight = Math.round((d.total / maxTotal) * 100)
     const okHeight = d.total ? Math.round((d.ok / d.total) * 100) : 0
+    const skipHeight = d.total ? Math.round((d.already / d.total) * 100) : 0
     const showLabel = s.days <= 7 || i % 5 === 0 || i === s.daily.length - 1
     const bar = d.total
-      ? `<div class="stats-bar" style="height:${totalHeight}%"><div class="stats-bar-ok" style="height:${okHeight}%"></div></div>`
+      ? `<div class="stats-bar" style="height:${totalHeight}%"><div class="stats-bar-skip" style="height:${skipHeight}%"></div><div class="stats-bar-ok" style="height:${okHeight}%"></div></div>`
       : ''
-    return `<div class="stats-day" title="${esc(d.date)} 成功 ${d.ok} / 失败 ${d.fail}">
+    return `<div class="stats-day" title="${esc(d.date)} 新签 ${d.ok} / 已签 ${d.already} / 失败 ${d.fail}">
       <div class="stats-bar-slot">${bar}</div>
       <span class="stats-day-label">${showLabel ? esc(d.date.slice(5)) : ''}</span>
     </div>`
@@ -256,6 +298,7 @@ function statsHtml(s) {
     <td><span class="platform-tag ${tagClassFor(p.platform)}">${esc(p.name)}</span></td>
     <td>${p.total}</td>
     <td class="ok">${p.ok}</td>
+    <td class="skip">${p.already}</td>
     <td class="fail">${p.fail}</td>
     <td>${p.successRate}%</td>
   </tr>`).join('')
@@ -263,12 +306,13 @@ function statsHtml(s) {
   return `${kpis}
     <div class="stats-bars">${bars}</div>
     <div class="stats-legend">
-      <span class="legend-item"><i class="legend-dot is-ok"></i>成功</span>
+      <span class="legend-item"><i class="legend-dot is-ok"></i>新签成功</span>
+      <span class="legend-item"><i class="legend-dot is-skip"></i>今日已签到</span>
       <span class="legend-item"><i class="legend-dot is-fail"></i>失败</span>
-      <span class="legend-hint">柱高等比于当天签到次数</span>
+      <span class="legend-hint">成功率 = 新签成功 / 总次数;柱高等比于当天次数</span>
     </div>
     <table class="stats-table">
-      <thead><tr><th>平台</th><th>次数</th><th>成功</th><th>失败</th><th>成功率</th></tr></thead>
+      <thead><tr><th>平台</th><th>次数</th><th>新签</th><th>已签</th><th>失败</th><th>成功率</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`
 }
@@ -299,10 +343,11 @@ function switchStatsDays(days) {
 /**
  * 批量查询余额:仅后端实现了 fetchBalance 的平台会返回结果,
  * 查询结果已写回账号文件,随后 loadAccounts 即可读到
+ * @param {boolean} [force=false] 是否绕过后端 10 分钟缓存强制刷新
  */
-async function loadBalances() {
+async function loadBalances(force) {
   try {
-    await api('/api/balances')
+    await api(force ? '/api/balances?force=1' : '/api/balances')
   } catch {
     // 余额查询失败不阻塞页面,沿用账号里已保存的余额
   }
@@ -318,7 +363,8 @@ async function refresh() {
   if (stamp) stamp.textContent = '查询中...'
   if (btn) { btn.disabled = true; btn.textContent = '刷新中...' }
   await loadPlatforms()
-  await loadBalances()
+  // 用户主动刷新才绕过缓存,60 秒轮询不查余额以免反复打平台接口
+  await loadBalances(true)
   await Promise.all([loadAccounts(), loadStats(), loadHistory(), loadNextRun(), loadSettings()])
   if (stamp) {
     const now = new Date()
@@ -337,7 +383,7 @@ async function checkinOne(btn, id) {
   btn.textContent = '签到中...'
   try {
     const r = await api(`/api/accounts/${id}/checkin`, { method: 'POST' })
-    toast(r.ok ? r.message : `签到失败:${r.message}`, !r.ok)
+    toast(r.ok ? r.message : `签到失败:${r.message}${reasonHint(r.reason)}`, !r.ok)
     loadStats()
     loadHistory()
   } catch (e) {
@@ -351,10 +397,24 @@ async function checkinOne(btn, id) {
   }
 }
 
+/**
+ * 全部签到:结果要等整批跑完才返回,期间轮询进度接口展示 n/total,
+ * 否则长时间只有「签到中...」看不出进展
+ */
 async function checkinAll() {
   const btn = document.getElementById('btnCheckinAll')
   btn.disabled = true
   btn.textContent = '签到中...'
+
+  const progressTimer = setInterval(async () => {
+    try {
+      const p = await api('/api/checkin/progress')
+      if (p.running && p.total) btn.textContent = `签到中 ${p.done}/${p.total}`
+    } catch {
+      // 进度查询失败不影响签到的实际执行
+    }
+  }, 1500)
+
   try {
     const results = await api('/api/checkin/all', { method: 'POST' })
     const okCount = results.filter((r) => r.ok).length
@@ -365,6 +425,7 @@ async function checkinAll() {
   } catch (e) {
     toast(e.message, true)
   } finally {
+    clearInterval(progressTimer)
     btn.disabled = false
     btn.textContent = '全部签到'
   }
@@ -383,7 +444,7 @@ function openConfirm(text) {
   return new Promise((resolve) => {
     confirmResolve = resolve
     document.getElementById('confirmText').textContent = text
-    document.getElementById('confirmModal').classList.add('show')
+    openModal('confirmModal')
   })
 }
 
@@ -392,7 +453,7 @@ function openConfirm(text) {
  * @param {boolean} ok
  */
 function closeConfirm(ok) {
-  document.getElementById('confirmModal').classList.remove('show')
+  closeModal('confirmModal')
   const resolve = confirmResolve
   confirmResolve = null
   if (resolve) resolve(ok === true)
@@ -408,7 +469,26 @@ function closeTopModal() {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeTopModal()
+  if (e.key === 'Escape') {
+    closeTopModal()
+    return
+  }
+  // 焦点锁定:Tab / Shift+Tab 只在最上层弹层内循环,避免焦点跑到背景页面
+  if (e.key !== 'Tab') return
+  const mask = [...document.querySelectorAll('.modal-mask.show')].pop()
+  if (!mask) return
+  const focusables = [...mask.querySelectorAll('button, input:not([type="hidden"]), select, textarea, [href]')]
+    .filter((el) => !el.disabled && el.offsetParent !== null)
+  if (!focusables.length) return
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
 })
 document.querySelectorAll('.modal-mask').forEach((mask) => {
   mask.addEventListener('mousedown', (e) => {

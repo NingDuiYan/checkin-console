@@ -2,6 +2,10 @@
 data/
 data*/
 
+# 凭证加密钥匙串与实例锁(钥匙串丢失则凭证不可恢复,严禁入库)
+keystore.json
+.instance.lock
+
 node_modules/
 
 # 计划任务运行日志

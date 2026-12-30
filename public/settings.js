@@ -6,6 +6,8 @@
 'use strict'
 
 let notifySettings = { onlyFail: false, channels: [] }
+// 保存中的互斥标记:按钮被快速连点时避免重复提交同一份配置
+let savingSettings = false
 
 async function loadSettings() {
   try {
@@ -34,6 +36,7 @@ function syncScheduleCardState() {
 }
 
 async function saveScheduleSettings(btn) {
+  if (savingSettings) return
   const payload = {
     enabled: document.getElementById('schedEnabled').checked,
     hour: Number(document.getElementById('schedHour').value),
@@ -42,6 +45,7 @@ async function saveScheduleSettings(btn) {
     maxAttempts: Number(document.getElementById('schedMax').value),
   }
   if (btn) { btn.disabled = true; btn.textContent = '保存中...' }
+  savingSettings = true
   try {
     await api('/api/settings', {
       method: 'POST',
@@ -53,6 +57,7 @@ async function saveScheduleSettings(btn) {
   } catch (e) {
     toast(`保存失败:${e.message}`, true)
   } finally {
+    savingSettings = false
     if (btn) { btn.disabled = false; btn.textContent = '保存调度设置' }
   }
 }
@@ -71,6 +76,7 @@ function renderSettings(data) {
 }
 
 async function saveSettings(btn) {
+  if (savingSettings) return
   const channels = {}
   for (const ch of notifySettings.channels || []) {
     const entry = {}
@@ -81,6 +87,7 @@ async function saveSettings(btn) {
     channels[ch.id] = entry
   }
   if (btn) { btn.disabled = true; btn.textContent = '保存中...' }
+  savingSettings = true
   try {
     await api('/api/settings', {
       method: 'POST',
@@ -92,6 +99,7 @@ async function saveSettings(btn) {
   } catch (e) {
     toast(`保存失败:${e.message}`, true)
   } finally {
+    savingSettings = false
     if (btn) { btn.disabled = false; btn.textContent = '保存通知设置' }
   }
 }

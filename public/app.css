@@ -15,6 +15,8 @@
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
+/* 键盘导航的可见焦点:鼠标点击不显示描边,仅在 Tab 聚焦时出现 */
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 html, body { background: var(--ink); }
 body {
   font-family: var(--font-sans);
@@ -290,6 +292,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 }
 .kpi-value { font-family: var(--font-mono); font-size: 20px; color: var(--gold-soft); }
 .kpi-value.fail { color: var(--fail); }
+.kpi-value.skip { color: var(--muted); }
 .kpi-label { font-size: 11.5px; color: var(--muted); }
 
 .stats-bars { display: flex; align-items: flex-end; gap: 3px; margin-bottom: 4px; }
@@ -307,6 +310,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   background: var(--fail);
 }
 .stats-bar-ok { width: 100%; background: var(--ok); }
+/* 中间灰色段表示「今日已签到」,与新签成功区分开 */
+.stats-bar-skip { width: 100%; background: rgba(140, 133, 119, .55); }
 .stats-legend {
   display: flex;
   align-items: center;
@@ -319,6 +324,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .legend-dot { width: 7px; height: 7px; border-radius: 1px; display: inline-block; }
 .legend-dot.is-ok { background: var(--ok); }
+.legend-dot.is-skip { background: rgba(140, 133, 119, .75); }
 .legend-dot.is-fail { background: var(--fail); }
 .legend-hint { margin-left: auto; font-family: var(--font-mono); font-size: 10px; opacity: .8; }
 .stats-day-label {
@@ -338,6 +344,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 }
 .stats-table td { padding: 6px 8px; color: var(--text); border-bottom: 1px solid rgba(198, 166, 100, .08); }
 .stats-table td.ok { color: var(--ok); }
+.stats-table td.skip { color: var(--muted); }
 .stats-table td.fail { color: var(--fail); }
 .stats-table tr:last-child td { border-bottom: none; }
 
@@ -557,6 +564,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .masthead { flex-direction: column; align-items: flex-start; gap: 14px; }
   .account-row { gap: 10px; }
   .account-info { min-width: 100%; order: -1; }
+  /* 三个操作按钮平分一行,避免换行后挤成两行高低不齐 */
+  .card-actions { width: 100%; gap: 6px; flex-wrap: nowrap; }
+  .card-actions button { flex: 1 1 0; padding: 8px 4px; font-size: 11.5px; white-space: nowrap; }
   .toolbar button { flex: 1 1 auto; }
   .toolbar-stamp { margin-left: 0; flex-basis: 100%; text-align: right; }
   .schedule-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

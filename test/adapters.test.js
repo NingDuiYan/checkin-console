@@ -8,6 +8,8 @@ const trae = require('../lib/adapters/trae')
 const qoder = require('../lib/adapters/qoder')
 const zcode = require('../lib/adapters/zcode')
 const minimax = require('../lib/adapters/minimax')
+const workbuddy = require('../lib/adapters/workbuddy')
+const browser = require('../lib/browser')
 const { doCheckin } = require('../lib/checkin')
 
 describe('lib/adapters 与 lib/checkin', () => {
@@ -330,5 +332,128 @@ describe('lib/adapters 与 lib/checkin', () => {
     } finally {
       global.fetch = realFetch
     }
+  })
+
+  it('zcode 余额按 unit_type 分组求和,多单位时主池作为展示值', async () => {
+    const realFetch = global.fetch
+    const jsonRes = (status, body) => ({
+      status,
+      ok: status >= 200 && status < 300,
+      text: async () => JSON.stringify(body),
+    })
+    try {
+      // 同单位求和,不同单位不能相加
+      global.fetch = async () => jsonRes(200, {
+        data: {
+          balances: [
+            { remaining_units: 10, unit_type: 'credits' },
+            { remaining_units: 5, unit_type: 'credits' },
+            { remaining_units: 2, unit_type: 'tokens' },
+          ],
+        },
+      })
+      const multi = await zcode.fetchBalance({ sessionToken: 'jwt' })
+      assert.equal(multi.ok, true)
+      assert.equal(multi.value, 15, '主池应为同单位求和后的最大值')
+      assert.equal(multi.unit, 'credits')
+      assert.match(multi.message, /2tokens/, '其余单位应在 message 中列出')
+
+      // 单一单位:保持简单文案
+      global.fetch = async () => jsonRes(200, { data: { balances: [{ remaining_units: 42, unit_type: 'credits' }] } })
+      const single = await zcode.fetchBalance({ sessionToken: 'jwt' })
+      assert.equal(single.value, 42)
+      assert.equal(single.message, '剩余额度 42credits')
+
+      // 未订阅:明确返回不可用而不是 0
+      global.fetch = async () => jsonRes(200, { data: { balances: [] } })
+      const none = await zcode.fetchBalance({ sessionToken: 'jwt' })
+      assert.equal(none.ok, false)
+    } finally {
+      global.fetch = realFetch
+    }
+  })
+
+  it('qoder 余额查询用 PAT 换 jobToken 后读额度用量', async () => {
+    const realFetch = global.fetch
+    const jsonRes = (status, body) => ({
+      status,
+      ok: status >= 200 && status < 300,
+      text: async () => JSON.stringify(body),
+    })
+    try {
+      global.fetch = async (url) => (String(url).includes('/jobToken/exchange')
+        ? jsonRes(200, { token: 'jwt' })
+        : jsonRes(200, { data: { userQuota: { remaining: 88, unit: 'credits' } } }))
+      const okRes = await qoder.fetchBalance({ personalToken: 'pat' })
+      assert.equal(okRes.ok, true)
+      assert.equal(okRes.value, 88)
+      assert.equal(okRes.unit, 'credits')
+
+      global.fetch = async () => jsonRes(401, {})
+      const expired = await qoder.fetchBalance({ personalToken: 'pat' })
+      assert.equal(expired.ok, false)
+      assert.equal(expired.expired, true)
+    } finally {
+      global.fetch = realFetch
+    }
+  })
+
+  it('workbuddy 余额查询读 TotalCredits 并映射 cookie 过期', async () => {
+    const realGetSharedBrowser = browser.getSharedBrowser
+    // 用假浏览器上下文替代真实 Playwright,避免单测拉起 Chromium
+    const fakeBrowser = (status, body) => async () => ({
+      newContext: async () => ({
+        addCookies: async () => {},
+        request: { post: async () => ({ status: () => status, json: async () => body }) },
+        close: async () => {},
+      }),
+    })
+    try {
+      browser.getSharedBrowser = fakeBrowser(200, { data: { TotalCredits: 520 } })
+      const okRes = await workbuddy.fetchBalance({ cookie: 'a=b; c=d' })
+      assert.equal(okRes.ok, true)
+      assert.equal(okRes.value, 520)
+
+      browser.getSharedBrowser = fakeBrowser(401, {})
+      const expired = await workbuddy.fetchBalance({ cookie: 'a=b' })
+      assert.equal(expired.ok, false)
+      assert.equal(expired.expired, true)
+
+      browser.getSharedBrowser = fakeBrowser(200, { data: {} })
+      const missing = await workbuddy.fetchBalance({ cookie: 'a=b' })
+      assert.equal(missing.ok, false)
+      assert.match(missing.message, /TotalCredits/)
+    } finally {
+      browser.getSharedBrowser = realGetSharedBrowser
+    }
+  })
+
+  it('doCheckin 归一化失败原因:过期 / 网络 / 风控 / 未知', async () => {
+    adapters.register({
+      id: '_reason_mock',
+      name: 'ReasonMock',
+      credentialSchema: [],
+      async checkin(cred) {
+        return { ok: false, expired: cred.expired === true, message: cred.msg }
+      },
+    })
+    const run = (credential) => doCheckin({ id: 'r', platform: '_reason_mock', name: 't', credential })
+
+    assert.equal((await run({ msg: 'token 已过期', expired: true })).reason, 'expired')
+    assert.equal((await run({ msg: 'Trae 接口网络异常:ECONNRESET' })).reason, 'network')
+    assert.equal((await run({ msg: '被限流,请稍后再试' })).reason, 'risk')
+    assert.equal((await run({ msg: '签到失败 HTTP 500' })).reason, 'unknown')
+
+    // 成功结果不带失败原因
+    adapters.register({
+      id: '_reason_ok',
+      name: 'ReasonOk',
+      credentialSchema: [],
+      async checkin() {
+        return { ok: true, message: '签到成功' }
+      },
+    })
+    const okRes = await doCheckin({ id: 'r2', platform: '_reason_ok', name: 't', credential: {} })
+    assert.equal(okRes.reason, '')
   })
 })

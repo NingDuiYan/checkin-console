@@ -22,11 +22,13 @@ const notify = require('./lib/notify')
 const accounts = require('./lib/accounts')
 const stats = require('./lib/stats')
 const balance = require('./lib/balance')
+const lock = require('./lib/lock')
 const { runBindSession, MAX_BIND_SESSIONS } = require('./lib/bind/workbuddy')
 const { closeSharedBrowser } = require('./lib/browser')
 
 const PORT = Number(process.env.PORT) || 3000
 const HOST = process.env.HOST || '127.0.0.1'
+const VERSION = require('./package.json').version
 
 /**
  * async 路由包装:异常交给统一错误中间件,避免未捕获 rejection 使进程退出
@@ -137,6 +139,17 @@ function createApp() {
   // API 路由
   // ============================================================
 
+  /** 健康检查:给外部监控/计划任务确认服务存活,不暴露任何凭证信息 */
+  app.get('/api/health', (req, res) => {
+    res.json({
+      ok: true,
+      version: VERSION,
+      uptime: Math.round(process.uptime()),
+      pid: process.pid,
+      schedulerEnabled: scheduler.getScheduleConfig().enabled,
+    })
+  })
+
   /** 调度状态:下次自动签到时间与当前调度参数 */
   app.get('/api/status', (req, res) => {
     res.json(scheduler.getNextRun())
@@ -158,9 +171,12 @@ function createApp() {
     })))
   })
 
-  /** 查询各账号积分余额(仅实现了 fetchBalance 的平台会返回,其余平台前端不展示) */
+  /**
+   * 查询各账号积分余额(仅实现了 fetchBalance 的平台会返回,其余平台前端不展示)
+   * 默认走 10 分钟缓存;页面主动刷新带 ?force=1 时才真正请求平台
+   */
   app.get('/api/balances', wrap(async (req, res) => {
-    res.json(await balance.queryBalances())
+    res.json(await balance.queryBalances({ force: req.query.force === '1' }))
   }))
 
   /** 平台列表(前端据此自动渲染「添加账号」与「更新凭证」表单) */
@@ -208,6 +224,8 @@ function createApp() {
       if (existing) {
         return res.status(409).json({ error: `凭证与已有账号「${account.name}」重复` })
       }
+      // 凭证变了,余额缓存必须作废,否则页面还展示旧账号的余额
+      if (credential !== undefined) balance.clearCache()
       res.json({ ok: true, id: account.id, name: account.name })
     } catch (e) {
       res.status(e.status || 400).json({ error: e.message })
@@ -250,6 +268,7 @@ function createApp() {
     if (existing) {
       return res.status(409).json({ error: `本机读取的凭证与已有账号「${account.name}」重复` })
     }
+    balance.clearCache()
     res.json({ ok: true, id: account.id, name: account.name })
   }))
 
@@ -316,6 +335,11 @@ function createApp() {
   app.post('/api/checkin/all', wrap(async (req, res) => {
     res.json(await scheduler.runAllAccounts())
   }))
+
+  /** 批量签到进度:前端在「全部签到」期间轮询,展示 n/total */
+  app.get('/api/checkin/progress', (req, res) => {
+    res.json(scheduler.getProgress())
+  })
 
   /** 删除账号 */
   app.delete('/api/accounts/:id', (req, res) => {
@@ -438,6 +462,12 @@ function startServer(options = {}) {
   const enableScheduler = options.enableScheduler !== false
   const { app } = createApp()
 
+  // 同一数据目录只允许一个实例:两个进程会各自补签、重复写历史并重复请求平台
+  const acquired = lock.acquireInstanceLock()
+  if (!acquired.ok) {
+    return Promise.reject(new Error(acquired.error))
+  }
+
   return new Promise((resolve, reject) => {
     const server = app.listen(port, host, () => {
       const addr = server.address()
@@ -457,11 +487,18 @@ function startServer(options = {}) {
         host,
         close: () => new Promise((res) => {
           scheduler.stop()
-          server.close(() => res())
+          server.close(() => {
+            lock.releaseInstanceLock()
+            res()
+          })
         }),
       })
     })
-    server.on('error', reject)
+    server.on('error', (e) => {
+      // 端口被占用等启动失败场景要顺手释放锁,否则下次启动会被自己挡住
+      lock.releaseInstanceLock()
+      reject(e)
+    })
   })
 }
 
@@ -478,6 +515,7 @@ if (require.main === module) {
     shuttingDown = true
     console.log('[server] 正在退出...')
     scheduler.stop()
+    lock.releaseInstanceLock()
     closeSharedBrowser().finally(() => process.exit(0))
     // 兜底:浏览器关闭卡住时 3 秒后强制退出
     setTimeout(() => process.exit(0), 3000).unref()

@@ -1,7 +1,7 @@
 # 项目进度与维护记录（PROGRESS.md）
 
-最后更新：2026-12-15  
-当前阶段：**Phase 1.6 进行中**（AI 平台适配器扩展）  
+最后更新：2026-12-30  
+当前阶段：**Phase 1.6.3 完成**（性能、可观测性与安全加固）  
 开发与协作规范见：[AGENTS.md](./AGENTS.md)
 
 ---
@@ -16,6 +16,7 @@
 - [x] **Phase 1.5.1 — 调度一致性、绑定会话治理与模块拆分**（2026-12-15 完成）
 - [x] **Phase 1.6.1 — 正确性与界面精修**（2026-12-15 完成）
 - [x] **Phase 1.6.2 — 账号余额展示**（2026-12-30 完成）
+- [x] **Phase 1.6.3 — 性能、可观测性与安全加固**（2026-12-30 完成）
 - [ ] **Phase 1.6 — 更多平台适配器与部署体验**（规划中）
 - [ ] **Phase 2 — 多用户公网化（方案 B）**（按需启动，暂缓）
 
@@ -53,6 +54,24 @@
 - **MiniMax**：未找到余额接口，保持不支持（不编造字段）。
 - **链路**：新增 `lib/balance.js` 与 `GET /api/balances`，查询结果写回 `account.lastBalance` 并由 `/api/accounts` 透出；前端卡片显示「总余额 1,245.94」，悬浮显示更新时间；60 秒轮询只读本地结果，仅在手动刷新与操作后主动查询，避免频繁请求平台。
 - **测试**：新增 Trae 余额映射与 `/api/balances` 落库回归用例，`npm run check && npm test` 37 项全绿。
+
+### Phase 1.6.3：性能、可观测性与安全加固（2026-12-30）
+
+目标：在不改架构的前提下，按「性能 → 可观测性 → 安全」逐项优化，全部改动都有回归用例。
+
+- **余额查询缓存与限流**（`lib/balance.js`）：结果缓存 10 分钟、单批并发上限 3，新增 `force` 参数；`GET /api/balances?force=1` 只在用户主动点「刷新」或改凭证后调用，60 秒轮询不再重复请求平台接口。改凭证（PUT / 本机刷新）会清空缓存，避免展示旧账号余额。
+- **余额回归用例补齐**：Qoder（PAT 换 jobToken 后读 `quota/usage`）与 WorkBuddy（假浏览器上下文读 `TotalCredits`）此前只能用真实凭证手测，现用 mock 固化为单测；`lib/adapters/workbuddy.js` 改为引用 `require('../browser')` 模块对象，便于测试注入假浏览器。
+- **单实例保护**（`lib/lock.js`）：启动时在 `DATA_DIR` 写 `.instance.lock`（pid + 启动时间），锁内进程仍存活则拒绝启动；残留锁（进程已退出）或损坏锁文件自动接管，正常退出/启动失败都会释放，避免两个进程各自补签、重复写历史。
+- **历史上限 200 → 1000**（`lib/store.js` 导出 `HISTORY_LIMIT`，`lib/stats.js` 直接引用）：账号变多后 200 条撑不满 30 天窗口，30 天统计不再因裁剪而失真。
+- **失败原因枚举**（`lib/checkin.js` 的 `reason`）：`expired / network / risk / needs_client / unknown`，适配器可显式声明（ZCode 客户端安全校验 → `needs_client`），其余由 `expired` 标记与文案关键字推导；贯通 `lastCheckin`、历史记录与前端提示（凭证过期 → 提示更新凭证，需客户端操作 → 提示去客户端）。
+- **批量签到进度**：`scheduler` 维护 `progress`（running/total/done/items），新增 `GET /api/checkin/progress`；前端「全部签到」期间每 1.5 秒轮询，按钮显示「签到中 3/8」，结束后自动停止。
+- **余额进历史与推送**：`scheduler.runOne` 把当前 `lastBalance` 快照写进历史条目；通知汇总末尾附各账号余额（直接读账号快照，不额外请求平台）。
+- **统计口径拆分**（`lib/stats.js` + 前端）：`already`（今日已签到）单独计数，成功率 = 新签成功 / 总次数，避免补签把成功率虚高；图表新增「已签到」灰色段与图例说明。
+- **可观测性**：新增 `GET /api/health`（ok / version / uptime / pid / schedulerEnabled）；`scripts/service/start-hidden.vbs` 启动前按 5MB 轮转 `logs/service.log` → `service.log.1`。
+- **ZCode 余额单位分组**：按 `unit_type` 分组求和，多单位时取最大的分组作为主池并在 message 中列出全部单位，不再把不同单位直接相加。
+- **凭证静态加密**（`lib/crypto.js` + `lib/store.js`）：`accounts.json` 的凭证字段以 AES-256-GCM 密文保存（`enc:v1:iv:tag:data`），密钥独立存放于 `%APPDATA%\auto-checkin-server\keystore.json`（设置 `DATA_DIR` 时落在该目录内，测试不污染真实用户目录）；旧明文凭证仍可读取，下次写入自动迁移；钥匙串不可用或解密失败时退化为原文并告警，绝不丢数据。**回退方式**：删除 `keystore.json` 前先备份 `data/accounts.json`，之后重新填写凭证即可。
+- **前端可访问性与可用性**：弹层加 `role="dialog" aria-modal="true"` + 标题关联，打开自动聚焦首个输入、Tab 焦点在弹层内循环、关闭还原焦点；错误 toast 用 `role="alert"`；`esc()` 改为查表替换（不再每次创建 DOM）；移动端账号卡片三个按钮平分一行不再挤成两行。
+- **测试**：`npm run check && npm test` 45 项全绿（新增余额 mock、失败原因、实例锁、统计口径、凭证加密迁移用例）。
 
 ### Phase 1.6.1：正确性与界面精修（2026-12-15）
 
@@ -128,8 +147,8 @@
 
 ## 3. 当前已知限制与技术债
 
-1. **凭证明文存储**：`data/accounts.json` 与 `data/settings.json` 明文保存在本机，仅适用于本机/个人可信环境；若公网部署或开放多用户，必须先实现鉴权与 AES-256-GCM 静态加密。
-2. **版本控制**：当前工作目录尚未初始化 Git 仓库（非 git repo），建议尽快 `git init` 建立提交基线。初始化前请按 [AGENTS.md](./AGENTS.md) 6.1 复核忽略规则，确保 `data/`、`logs/`、`.env*`、本机客户端凭据与截图不会进入仓库。
+1. **敏感数据加密范围有限**：`data/accounts.json` 的账号凭证已用 AES-256-GCM 静态加密（密钥在用户目录的 `keystore.json`），但 `data/settings.json` 里的通知密钥（Server酱 SENDKEY、Bark deviceKey、Telegram botToken）仍是明文；整体仍只适用于本机个人可信环境，公网部署前必须补通知密钥加密与访问鉴权。钥匙串文件丢失后旧凭证不可恢复，改动前请先备份 `data/accounts.json`。
+2. **版本控制**：仓库已建立并有远程 `origin`，必须保持 **私有**；提交前按 [AGENTS.md](./AGENTS.md) 6.1 / 6.2 复核忽略规则，确保 `data/`、`logs/`、`.env*`、本机客户端凭据与截图不会进入仓库。
 3. **无头扫码流程依赖页面 DOM**：WorkBuddy 扫码绑定依赖目标登录页按钮与二维码结构，若目标站点改版需同步调整 `lib/bind/workbuddy.js` 中的选择器；绑定会话保存在内存中，服务重启后需重新发起。
 
 ---
@@ -144,6 +163,7 @@
 - [ ] **多渠道通知扩展**：按需增加飞书 / 钉钉 / 企业微信 Webhook、Webhook 自定义模板。
 - [x] **签到统计面板**：按账号/平台统计近 7/30 天签到成功率与每日趋势（历史未记录积分数值，故不做积分变化曲线）。
 - [ ] **账号独立计划**：支持单个账号自定义签到时间或临时禁用（不参与批量自动签到）。
+- [ ] **通知密钥加密**：`settings.json` 中的 SENDKEY / deviceKey / botToken 复用 `lib/crypto.js` 加密。
 
 ### P3（部署与远期可选）
 - [x] **本机常驻运行方案（Windows 计划任务）**：登录自启、隐藏窗口、崩溃自动重启，日志落 `logs/service.log`；PM2 / Docker 方案暂不需要。

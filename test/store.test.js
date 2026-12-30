@@ -79,13 +79,49 @@ describe('lib/store', () => {
     assert.equal(store.loadHistory().length, 1)
   })
 
-  it('历史记录自动裁剪到 200 条上限(最新在前)', () => {
-    for (let i = 0; i < 210; i++) {
-      store.appendHistory({ accountId: 'a1', accountName: `item-${i}`, platform: 'trae', ok: true, message: '' })
-    }
-    const all = store.loadHistory(500)
-    assert.equal(all.length, 200)
-    assert.equal(all[0].accountName, 'item-209')
-    assert.equal(all[199].accountName, 'item-10')
+  it('历史记录自动裁剪到上限(最新在前)', () => {
+    // 直接写入超量历史再追加一条,避免上千次文件写入拖慢测试
+    const bulk = Array.from({ length: store.HISTORY_LIMIT + 5 }, (_, i) => ({
+      accountId: 'a1',
+      accountName: `old-${i}`,
+      platform: 'trae',
+      ok: true,
+      message: '',
+      time: new Date().toISOString(),
+    }))
+    fs.writeFileSync(path.join(tmpDir, 'history.json'), JSON.stringify(bulk), 'utf8')
+
+    store.appendHistory({ accountId: 'a1', accountName: 'newest', platform: 'trae', ok: true, message: '' })
+    const all = store.loadHistory(store.HISTORY_LIMIT + 10)
+    assert.equal(all.length, store.HISTORY_LIMIT)
+    assert.equal(all[0].accountName, 'newest')
+  })
+
+  it('凭证以密文落盘,读回自动解密,旧明文账号下次写入时迁移', () => {
+    const acc = store.addAccount({
+      platform: 'trae',
+      name: '加密号',
+      credential: { token: 'plain_token_123456' },
+    })
+
+    const raw = fs.readFileSync(path.join(tmpDir, 'accounts.json'), 'utf8')
+    assert.ok(!raw.includes('plain_token_123456'), '账号文件不应出现明文凭证')
+    assert.match(raw, /enc:v1:/)
+    assert.equal(store.getAccount(acc.id).credential.token, 'plain_token_123456')
+
+    // 旧版明文账号:先能正常读取,再在写入时自动加密
+    fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify([{
+      id: 'legacy',
+      platform: 'trae',
+      name: '旧号',
+      credential: { token: 'legacy_plain_token' },
+      createdAt: new Date().toISOString(),
+    }]), 'utf8')
+    assert.equal(store.getAccount('legacy').credential.token, 'legacy_plain_token')
+
+    store.updateAccountResult('legacy', { ok: true, message: 'ok' })
+    const migrated = fs.readFileSync(path.join(tmpDir, 'accounts.json'), 'utf8')
+    assert.ok(!migrated.includes('legacy_plain_token'), '写入后应迁移为密文')
+    assert.equal(store.getAccount('legacy').credential.token, 'legacy_plain_token')
   })
 })

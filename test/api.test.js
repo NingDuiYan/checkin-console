@@ -266,6 +266,20 @@ describe('server HTTP API 集成测试', () => {
     assert.ok(item.lastBalance.time)
   })
 
+  it('健康检查与批量签到进度接口可用', async () => {
+    const health = await reqJson('/api/health')
+    assert.equal(health.status, 200)
+    assert.equal(health.data.ok, true)
+    assert.ok(health.data.uptime >= 0)
+    assert.equal(typeof health.data.schedulerEnabled, 'boolean')
+    assert.ok(!JSON.stringify(health.data).match(/token|cookie/i), '健康检查不应泄露凭证')
+
+    const progress = await reqJson('/api/checkin/progress')
+    assert.equal(progress.status, 200)
+    assert.equal(progress.data.running, false)
+    assert.ok(Array.isArray(progress.data.items))
+  })
+
   it('取消不存在的绑定会话返回 404', async () => {
     const res = await reqJson('/api/bind/workbuddy/cancel/not-exist', { method: 'POST' })
     assert.equal(res.status, 404)

@@ -9,6 +9,21 @@ let bindPollTimer = null
 let bindSessionId = null
 let currentPlatform = null
 let editingAccountId = null
+// 打开弹层前的焦点元素,关闭后还原,键盘用户不会丢失位置
+let lastFocusedEl = null
+
+/**
+ * 打开弹层:显示遮罩并把焦点移到第一个可交互元素
+ * @param {string} id 弹层元素 ID
+ */
+function openModal(id) {
+  const mask = document.getElementById(id)
+  if (!mask) return
+  lastFocusedEl = document.activeElement
+  mask.classList.add('show')
+  const first = mask.querySelector('input:not([type="hidden"]), select, textarea, button')
+  if (first) first.focus()
+}
 
 /**
  * 重置二维码展示区(prefix 区分新增弹层与编辑弹层)
@@ -32,13 +47,23 @@ function cancelBindSession() {
   fetch(`/api/bind/workbuddy/cancel/${id}`, { method: 'POST' }).catch(() => {})
 }
 
+/**
+ * 关闭弹层并还原焦点(扫码/绑定的后台轮询一并取消)
+ * @param {string} id
+ */
 function closeModal(id) {
-  document.getElementById(id).classList.remove('show')
+  const mask = document.getElementById(id)
+  if (mask) mask.classList.remove('show')
   if (id === 'addModal' || id === 'editModal') {
     clearInterval(bindPollTimer)
     cancelBindSession()
     editingAccountId = null
   }
+  // 触发按钮可能已被重绘移除,只对仍在文档里的元素还原焦点
+  if (lastFocusedEl && document.contains(lastFocusedEl) && typeof lastFocusedEl.focus === 'function') {
+    lastFocusedEl.focus()
+  }
+  lastFocusedEl = null
 }
 
 /** 按适配器 credentialSchema 渲染凭证字段 */
@@ -69,7 +94,7 @@ function openAddModal() {
   document.getElementById('bindArea').style.display = 'none'
   document.getElementById('platformForm').style.display = 'block'
   resetQrBox()
-  document.getElementById('addModal').classList.add('show')
+  openModal('addModal')
 }
 
 function choosePlatform(id) {
@@ -169,7 +194,7 @@ function openEditModal(id) {
   document.getElementById('editBindArea').style.display = 'none'
   document.getElementById('editFooter').style.display = 'flex'
   resetQrBox('editQr')
-  document.getElementById('editModal').classList.add('show')
+  openModal('editModal')
 }
 
 async function submitEditAccount(btn) {
