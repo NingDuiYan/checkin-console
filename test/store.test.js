@@ -162,4 +162,33 @@ describe('lib/store', () => {
     assert.equal(store.getAccount(a1.id).lastBalance.value, 100)
     assert.equal(store.getAccount(a2.id).lastBalance.label, '剩余额度')
   })
+
+  it('元数据/状态/设置读取带解析缓存,写入后立即失效且不被调用方修改污染', () => {
+    const acc = store.addAccount({ platform: 'trae', name: '缓存号', credential: { token: 'cache_tok' } })
+
+    // 连续读取返回独立对象:外部改动第一个不影响后续读取
+    const m1 = store.loadAccountsMeta()
+    const m2 = store.loadAccountsMeta()
+    assert.notEqual(m1[0], m2[0])
+    m1[0].name = '被外部修改'
+    assert.equal(store.loadAccountsMeta()[0].name, '缓存号')
+
+    // 写入后缓存立即失效,能读到最新值
+    store.updateAccountResult(acc.id, { ok: true, message: 'ok' })
+    assert.equal(store.loadAccountsMeta()[0].lastCheckin.ok, true)
+
+    store.saveState({ lastRunDate: '2026-01-01', lastAttempts: 1 })
+    const s1 = store.loadState()
+    assert.equal(s1.lastRunDate, '2026-01-01')
+    s1.lastAttempts = 99
+    assert.equal(store.loadState().lastAttempts, 1, '修改返回的状态对象不应污染缓存')
+    store.updateState({ lastAttempts: 2 })
+    assert.equal(store.loadState().lastRunDate, '2026-01-01')
+    assert.equal(store.loadState().lastAttempts, 2)
+
+    store.saveSettings({ onlyFail: true, notify: { channels: {} } })
+    assert.equal(store.loadSettings().onlyFail, true)
+    store.saveSettings({ onlyFail: false, notify: { channels: {} } })
+    assert.equal(store.loadSettings().onlyFail, false)
+  })
 })

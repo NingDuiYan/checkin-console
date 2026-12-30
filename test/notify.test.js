@@ -13,15 +13,20 @@ describe('lib/notify', () => {
   let tmpDir
   let prevDataDir
   let realFetch
+  let realRetryDelay
 
   beforeEach(() => {
     prevDataDir = process.env.DATA_DIR
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'checkin-notify-'))
     process.env.DATA_DIR = tmpDir
     realFetch = global.fetch
+    // 测试里缩短重试等待,避免拖慢用例
+    realRetryDelay = notify.RETRY_DELAY_MS
+    notify.RETRY_DELAY_MS = 5
   })
 
   afterEach(() => {
+    notify.RETRY_DELAY_MS = realRetryDelay
     global.fetch = realFetch
     if (prevDataDir === undefined) delete process.env.DATA_DIR
     else process.env.DATA_DIR = prevDataDir
@@ -137,5 +142,44 @@ describe('lib/notify', () => {
   it('空结果不推送', async () => {
     const res = await notify.sendCheckinSummary([])
     assert.equal(res.skipped, true)
+  })
+
+  it('5xx/网络异常会自动重试一次,4xx 配置错误不重试', async () => {
+    store.saveSettings({
+      notify: { channels: { serverchan: { sendKey: 'retry_key' } } },
+    })
+
+    // 1. 首次 500,重试后成功
+    let scCalls = 0
+    global.fetch = async () => {
+      scCalls += 1
+      return scCalls === 1
+        ? { status: 500, ok: false, text: async () => 'err' }
+        : { status: 200, ok: true, text: async () => 'ok' }
+    }
+    const recovered = await notify.sendNotification('标题', '内容')
+    assert.equal(scCalls, 2, '5xx 应重试一次')
+    assert.equal(recovered[0].ok, true)
+
+    // 2. 400 属于配置/参数错误,不重试
+    let badCalls = 0
+    global.fetch = async () => {
+      badCalls += 1
+      return { status: 400, ok: false, text: async () => 'bad request' }
+    }
+    const failed = await notify.sendNotification('标题', '内容')
+    assert.equal(badCalls, 1, '4xx 不应重试')
+    assert.equal(failed[0].ok, false)
+    assert.match(failed[0].error, /HTTP 400/)
+
+    // 3. 网络异常重试后仍失败:回报最后一次错误
+    let netCalls = 0
+    global.fetch = async () => {
+      netCalls += 1
+      throw new Error('socket hang up')
+    }
+    const netFailed = await notify.sendNotification('标题', '内容')
+    assert.equal(netCalls, 2, '网络异常应重试一次')
+    assert.equal(netFailed[0].ok, false)
   })
 })

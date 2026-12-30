@@ -54,4 +54,12 @@ describe('lib/lock', () => {
     assert.equal(acquireInstanceLock({ isAlive: () => true }).ok, true)
     releaseInstanceLock()
   })
+
+  it('同一进程重复申请锁时接管自身旧锁', () => {
+    assert.equal(acquireInstanceLock().ok, true)
+    assert.equal(acquireInstanceLock().ok, true)
+    assert.equal(JSON.parse(fs.readFileSync(lockFile(), 'utf8')).pid, process.pid)
+    releaseInstanceLock()
+    assert.equal(fs.existsSync(lockFile()), false)
+  })
 })

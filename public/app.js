@@ -486,9 +486,17 @@ async function removeAccount(id) {
 
 refresh()
 loadSettings()
+// 上一轮 60 秒轮询是否尚未完成:账号多且余额缓存过期时 /api/balances 可能较慢,防止下一轮叠加
+let pollBusy = false
 // 定时刷新账号状态,自动签到结束后卡片徽标无需手动刷新页面
-setInterval(() => {
-  if (document.hidden) return
-  loadAccounts()
-  loadNextRun()
+setInterval(async () => {
+  if (document.hidden || pollBusy) return
+  pollBusy = true
+  try {
+    // 带缓存查询余额:10 分钟内直接命中后端缓存,缓存过期后会顺带刷新一次平台余额
+    await loadBalances(false)
+    await Promise.all([loadAccounts(), loadNextRun()])
+  } finally {
+    pollBusy = false
+  }
 }, 60 * 1000)

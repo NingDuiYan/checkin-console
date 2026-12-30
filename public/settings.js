@@ -9,12 +9,16 @@ let notifySettings = { onlyFail: false, channels: [] }
 // 保存中的互斥标记:按钮被快速连点时避免重复提交同一份配置
 let savingSettings = false
 
-async function loadSettings() {
+/**
+ * 加载并渲染设置区
+ * @param {{schedule?: boolean, notify?: boolean}} [options] 控件是否重绘;默认都重绘
+ */
+async function loadSettings(options = {}) {
   try {
     const data = await api('/api/settings')
     notifySettings = data
-    renderScheduleSettings(data.schedule)
-    renderSettings(data)
+    if (options.schedule !== false) renderScheduleSettings(data.schedule)
+    if (options.notify !== false) renderSettings(data)
   } catch {
     // 设置加载失败不阻塞页面
   }
@@ -97,7 +101,8 @@ async function saveSettings(btn) {
       body: JSON.stringify({ onlyFail: document.getElementById('onlyFail').checked, channels }),
     })
     toast('通知设置已保存')
-    loadSettings()
+    // 保存后只重绘通知区(清空已输入的密钥并刷新「已配置」标记),不覆盖正在编辑的调度表单
+    loadSettings({ schedule: false })
   } catch (e) {
     toast(`保存失败:${e.message}`, true)
   } finally {

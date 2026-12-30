@@ -6,7 +6,9 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/service/uninstall.ps1
 param(
   [int]$Port = 3000,
-  [string]$TaskName = 'AutoCheckinServer'
+  [string]$TaskName = 'AutoCheckinServer',
+  # 可选:显式指定 node 可执行文件路径(应对 nvm/nvmd 等版本管理器 PATH 变化)
+  [string]$NodePath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,7 +26,11 @@ if (-not (Test-Path $vbsPath)) {
 $logsDir = Join-Path $projectRoot 'logs'
 New-Item -ItemType Directory -Force -Path $logsDir | Out-Null
 
-$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('"{0}" {1}' -f $vbsPath, $Port)
+$vbsArg = ('"{0}" {1}' -f $vbsPath, $Port)
+if ($NodePath -ne '') {
+  $vbsArg = $vbsArg + (' "{0}"' -f $NodePath)
+}
+$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $vbsArg
 # 登录后触发:需要用户在会话中(浏览器签到依赖当前用户环境与网络配置)
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet `
@@ -46,6 +52,7 @@ Register-ScheduledTask `
 
 Write-Host "已注册计划任务:$TaskName" -ForegroundColor Green
 Write-Host "  端口:$Port"
+if ($NodePath -ne '') { Write-Host "  Node:$NodePath" } else { Write-Host "  Node:PATH 中的 node(或环境变量 CHECKIN_NODE)" }
 Write-Host "  日志:$logsDir\service.log"
 Write-Host "  立即启动:Start-ScheduledTask -TaskName $TaskName"
 Write-Host "  停止服务:Stop-ScheduledTask -TaskName $TaskName"

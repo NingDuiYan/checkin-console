@@ -1,7 +1,7 @@
 # 项目进度与维护记录（PROGRESS.md）
 
 最后更新：2026-12-30  
-当前阶段：**Phase 1.6.8 完成**（收尾项处理与模块测试补齐）  
+当前阶段：**Phase 1.6.10 完成**（三处边角加固）  
 开发与协作规范见：[AGENTS.md](./AGENTS.md)
 
 ---
@@ -22,12 +22,34 @@
 - [x] **Phase 1.6.6 — 性能、安全与整洁度优化**（2026-12-30 完成）
 - [x] **Phase 1.6.7 — 体验、维护性与健壮性二轮优化**（2026-12-30 完成）
 - [x] **Phase 1.6.8 — 收尾项处理与模块测试补齐**（2026-12-30 完成）
+- [x] **Phase 1.6.9 — 并发隐患修复与可选优化**（2026-12-30 完成）
+- [x] **Phase 1.6.10 — 三处边角加固**（2026-12-30 完成）
 - [ ] **Phase 1.6 — 更多平台适配器与部署体验**（规划中）
 - [ ] **Phase 2 — 多用户公网化（方案 B）**（按需启动，暂缓）
 
 ---
 
 ## 2. 已完成里程碑
+
+### Phase 1.6.10：三处边角加固（2026-12-30）
+
+目标：处理上一轮审查剩余的 3 个低优先级边角项。
+
+- **单实例锁原子独占创建**（`lib/lock.js`）：改为 `writeFileSync(..., { flag: 'wx' })` 独占创建 `.instance.lock`，消除「检查存在 → 写入」之间的启动竞争；文件已存在时按持有进程存活判断拒绝或清理后重试一次，损坏/残留/本进程旧锁自动接管；补充同进程重复申请用例。
+- **前端轮询防重叠**（`public/app.js`）：60 秒轮询增加 `pollBusy` 互斥标记，账号多且余额缓存过期导致 `/api/balances` 较慢时不会叠加并发轮询。
+- **状态与元数据读取缓存**（`lib/store.js`）：`loadAccountsMeta` / `loadState` / `loadSettings` 经由 `readJsonCached` 按文件绝对路径 + `mtimeMs` + `size` 复用 JSON 解析结果，减少 `/api/status` 等 60 秒轮询的重复整文件解析；`writeJsonAtomic` 写入后立即删除缓存；返回时逐项/浅拷贝避免调用方修改污染缓存，新增缓存失效与隔离用例。
+- **验证**：`npm run check` 47 个文件通过；`npm test` 16 个套件 91 项全绿；文档同步更新 AGENTS.md / PROGRESS.md。
+
+### Phase 1.6.9：并发隐患修复与可选优化（2026-12-30）
+
+目标：修复浏览器冷启动并发泄漏，并处理上一轮列出的全部可选优化项。
+
+- **浏览器冷启动并发去重**（`lib/browser.js`）：`getSharedBrowser()` 复用进行中的启动 Promise——多个调用同时冷启动只拉起一个 Chromium，所有等待者共享同一实例；启动失败自动清理状态供下次重试；已断开连接时先关闭旧实例再重启。同时改为按需加载 `playwright`，不使用浏览器型平台时启动阶段不再加载重依赖。新增 `test/browser.test.js` 覆盖并发冷启动、失败重试、断连重建与关闭清理。
+- **通知优化**（`lib/notify.js`）：汇总消息的余额行改用 `store.loadAccountsMeta()`，不再整包解密凭证；单渠道发送遇 5xx / 429 / 网络异常自动重试一次（4xx 配置错误不重试），重试间隔可通过 `RETRY_DELAY_MS` 调整便于测试。
+- **设置表单局部刷新**（`public/settings.js`）：`loadSettings({ schedule, notify })` 支持按区块渲染，保存通知设置后只重绘通知区，不再覆盖正在编辑的调度参数；保存调度仍只回写调度区。
+- **轮询复用余额缓存**（`public/app.js`）：60 秒轮询带缓存调用 `loadBalances(false)`，10 分钟内命中后端缓存不请求平台，缓存过期后自动顺带刷新余额；列表数据变化时正常重绘。
+- **计划任务支持指定 node**（`scripts/service/start-hidden.vbs`、`install.ps1`）：`install.ps1` 新增 `-NodePath` 参数，vbs 按「命令行参数 > 环境变量 `CHECKIN_NODE` > PATH 中的 node」选择 node 可执行文件，应对 nvm/nvmd 等版本管理器切换导致的启动失败。
+- **验证**：`npm run check` 47 个文件通过；`npm test` 16 个套件 89 项全绿；文档同步更新 AGENTS.md / README.md / PROGRESS.md。
 
 ### Phase 1.6.8：收尾项处理与模块测试补齐（2026-12-30）
 
