@@ -1,4 +1,4 @@
-# Aggregated AI Check-in
+# checkin-console
 
 个人多平台 AI 编辑器「每日签到领额度」聚合服务：本地运行、单页 Web 管理，一个页面管住所有账号的自动签到与余额。
 
@@ -105,6 +105,8 @@ data/                  # 运行时数据（禁止提交或外传）
 | GET | `/api/platforms` | 平台列表与凭证字段 schema |
 | GET/POST | `/api/accounts` | 账号列表 / 添加账号 |
 | PUT/DELETE | `/api/accounts/:id` | 改名或更新凭证 / 删除账号 |
+| POST | `/api/accounts/:platform/local` | 从本机客户端读取登录态并添加账号（trae / zcode / minimax） |
+| POST | `/api/accounts/:id/refresh-local` | 从本机客户端刷新已有账号凭证 |
 | POST | `/api/accounts/:id/checkin` | 单账号签到 |
 | POST | `/api/checkin/all` | 全部账号签到 |
 | GET | `/api/checkin/progress` | 批量签到进度 |
@@ -114,6 +116,8 @@ data/                  # 运行时数据（禁止提交或外传）
 | GET/POST | `/api/settings` | 读取 / 保存调度与通知设置 |
 | POST | `/api/notify/test` | 发送测试通知 |
 | POST | `/api/bind/workbuddy/start` | 发起 WorkBuddy 扫码绑定 |
+| GET | `/api/bind/workbuddy/status/:sessionId` | 查询扫码绑定状态与二维码 |
+| POST | `/api/bind/workbuddy/cancel/:sessionId` | 取消进行中的扫码绑定 |
 
 完整说明见 [AGENTS.md](./AGENTS.md)。
 
@@ -122,7 +126,7 @@ data/                  # 运行时数据（禁止提交或外传）
 - 服务默认只监听 `127.0.0.1`，所有写请求校验 `Origin` 必须与本机同源（防 localhost CSRF）。
 - 账号凭证以 AES-256-GCM 密文写入 `data/accounts.json`，密钥单独存放在用户目录的 `keystore.json`；通知渠道密钥（SENDKEY / DEVICE KEY / BOT TOKEN）目前仍是明文，整体仅适用于本机个人可信环境。
 - 同一 `DATA_DIR` 只允许一个服务实例，重复启动会被实例锁直接拒绝，避免两个进程各自补签、重复写数据。
-- **禁止提交、上传、截图或外发 `data/`、`logs/`、`.env*`、`.trae/` 下的任何内容**；远程仓库请保持 Private，误提交需立即轮换凭证并清理历史，详见 [AGENTS.md](./AGENTS.md) 6.1 / 6.2。
+- **禁止提交、上传、截图或外发 `data/`、`logs/`、`.env*`、`.trae/` 下的任何内容**；本仓库可公开，但提交历史必须保持不含个人邮箱与任何凭证（作者邮箱使用 GitHub noreply 地址），误提交需立即轮换凭证并清理历史，详见 [AGENTS.md](./AGENTS.md) 6.1 / 6.2。
 - 平台内部接口随时可能改版，失效时优先修改对应适配器文件。
 
 ## 相关文档

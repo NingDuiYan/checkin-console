@@ -1,7 +1,7 @@
 # 项目进度与维护记录（PROGRESS.md）
 
 最后更新：2026-12-30  
-当前阶段：**Phase 1.6.4 完成**（界面精简与账号改名入口）  
+当前阶段：**Phase 1.6.5 完成**（仓库迁移与隐私清理）  
 开发与协作规范见：[AGENTS.md](./AGENTS.md)
 
 ---
@@ -18,6 +18,7 @@
 - [x] **Phase 1.6.2 — 账号余额展示**（2026-12-30 完成）
 - [x] **Phase 1.6.3 — 性能、可观测性与安全加固**（2026-12-30 完成）
 - [x] **Phase 1.6.4 — 界面精简与账号改名入口**（2026-12-30 完成）
+- [x] **Phase 1.6.5 — 仓库迁移与隐私清理**（2026-12-30 完成）
 - [ ] **Phase 1.6 — 更多平台适配器与部署体验**（规划中）
 - [ ] **Phase 2 — 多用户公网化（方案 B）**（按需启动，暂缓）
 
@@ -82,6 +83,16 @@
 - **后端接口保留**：`GET /api/stats`、`GET /api/history`、`lib/stats.js` 与 `history.json` 写入均未改动——`history` 仍用于服务重启后的失败/过期标注兜底，签到与调度链路零影响。
 - **账号改名入口**（`public/index.html` / `public/app.js` / `public/app.css`）：账号名旁新增行内「编辑」按钮与 `#renameModal` 弹层，只提交 `PUT /api/accounts/:id { name }`，不带 `credential` 因此不会覆盖凭证；名称未变时直接关闭不写盘，输入框支持回车提交，弹层沿用 `openModal/closeModal` 的焦点管理。改名放在名称旁而不是右侧操作区，避免移动端把四个按钮挤成两行。
 - **验证**：`npm run check && npm test` 46 项全绿；文档同步更新 AGENTS.md / README.md / PROGRESS.md。
+
+### Phase 1.6.5：仓库迁移与隐私清理（2026-12-30）
+
+目标：消除提交历史里的个人邮箱与本地明文凭证两项隐私风险，并把远程迁到历史干净的公开仓库。
+
+- **提交历史邮箱清理**：旧远程公开仓库中 6 个提交的作者/提交者邮箱为个人邮箱；用 `git filter-branch --env-filter` 把 `main` 上这 6 个提交统一改写为 GitHub noreply 作者地址（代码树不变），清理 reflog 并 `git gc --prune=now` 清除旧对象；本仓库级 `user.name` / `user.email` 固定为仓库展示名与 noreply 地址，不受全局配置影响。
+- **远程仓库迁移**：强推后 GitHub 仍能通过旧提交 SHA 的 `.patch` 取到旧邮箱，因此删除旧仓库，新建公开仓库并推送清理后的 `main`，旧仓库地址与旧提交均返回 404。
+- **本地凭证加密迁移**：通过 `store.updateAccount` 把 `data/accounts.json` 中全部账号的凭证字段迁移为 `enc:v1` 密文，首次生成 `%APPDATA%\auto-checkin-server\keystore.json`；逐字段解密回读指纹与迁移前一致，明文备份已删除。
+- **文档同步**：AGENTS.md 6.2 改为「允许公开但须保持历史干净、作者邮箱使用 noreply」；README / PROGRESS 同步仓库信息与隐私说明，README API 摘要补齐本机读取与扫码状态/取消接口。
+- **验证**：`npm run check && npm test` 46 项全绿；本地所有引用与 reflog 中个人邮箱均为 0 次。
 
 ### Phase 1.6.1：正确性与界面精修（2026-12-15）
 
@@ -158,7 +169,7 @@
 ## 3. 当前已知限制与技术债
 
 1. **敏感数据加密范围有限**：`data/accounts.json` 的账号凭证已用 AES-256-GCM 静态加密（密钥在用户目录的 `keystore.json`），但 `data/settings.json` 里的通知密钥（Server酱 SENDKEY、Bark deviceKey、Telegram botToken）仍是明文；整体仍只适用于本机个人可信环境，公网部署前必须补通知密钥加密与访问鉴权。钥匙串文件丢失后旧凭证不可恢复，改动前请先备份 `data/accounts.json`。
-2. **版本控制**：仓库已建立并有远程 `origin`，必须保持 **私有**；提交前按 [AGENTS.md](./AGENTS.md) 6.1 / 6.2 复核忽略规则，确保 `data/`、`logs/`、`.env*`、本机客户端凭据与截图不会进入仓库。
+2. **版本控制**：远程 `origin` 为公开仓库，提交历史已清理个人邮箱并统一使用 GitHub noreply 作者地址；提交前按 [AGENTS.md](./AGENTS.md) 6.1 / 6.2 复核忽略规则，确保 `data/`、`logs/`、`.env*`、本机客户端凭据与截图不会进入仓库，新提交保持 noreply 作者邮箱。
 3. **无头扫码流程依赖页面 DOM**：WorkBuddy 扫码绑定依赖目标登录页按钮与二维码结构，若目标站点改版需同步调整 `lib/bind/workbuddy.js` 中的选择器；绑定会话保存在内存中，服务重启后需重新发起。
 
 ---
@@ -166,7 +177,7 @@
 ## 4. 后续待办规划（Backlog）
 
 ### P1（推荐下一步）
-- [x] **初始化 Git 仓库与版本基线**：已建立仓库并推送远程（保持 Private），`.gitignore` 覆盖 `data/`、`logs/`、`.env*`、`.trae/`、`keystore.json` 与 `.instance.lock`。
+- [x] **初始化 Git 仓库与版本基线**：已建立仓库并推送远程（现为公开仓库，历史已清理个人邮箱），`.gitignore` 覆盖 `data/`、`logs/`、`.env*`、`.trae/`、`keystore.json` 与 `.instance.lock`。
 - [ ] **真实签到冒烟验证**：用 ZCode / MiniMax 本机读取各添加一个账号并手动签到一次，确认横幅投放、签到表解析与过期提示符合预期。
 
 ### P2（能力扩展）
