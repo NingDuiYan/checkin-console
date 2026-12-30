@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 页面主逻辑:公共工具、账号列表、签到历史与手动签到
+ * 页面主逻辑:公共工具、账号列表与手动签到
  * 弹层/扫码见 bind.js,系统设置见 settings.js
  */
 'use strict'
@@ -162,6 +162,7 @@ async function loadAccounts() {
           <div class="account-info">
             <div class="account-name-row">
               <span class="account-name">${esc(a.name)}</span>
+              <button class="btn-inline" onclick="openRenameModal('${esc(a.id)}')">编辑</button>
               ${badge}
             </div>
             <div class="account-meta">
@@ -179,29 +180,6 @@ async function loadAccounts() {
     }).join('')
   } catch (e) {
     list.innerHTML = `<div class="empty">加载失败:${esc(e.message)}</div>`
-  }
-}
-
-/** 刷新签到历史 */
-async function loadHistory() {
-  const el = document.getElementById('historyList')
-  try {
-    const items = await api('/api/history')
-    if (!items.length) {
-      el.innerHTML = '<div class="empty">暂无记录</div>'
-      return
-    }
-    el.innerHTML = items.map((h) => {
-      const t = new Date(h.time).toLocaleString('zh-CN', { hour12: false })
-      const mark = h.already
-        ? '<span class="h-skip">已签到</span>'
-        : h.ok
-          ? '<span class="h-ok">成功</span>'
-          : '<span class="h-fail">失败</span>'
-      return `<div class="history-item"><span class="h-time">${esc(t)}</span>${mark}<span class="h-msg">${esc(platformMeta(h.platform).name)} / ${esc(h.accountName)} - ${esc(h.message)}</span></div>`
-    }).join('')
-  } catch (e) {
-    el.innerHTML = `<div class="empty">加载失败:${esc(e.message)}</div>`
   }
 }
 
@@ -256,90 +234,6 @@ async function loadPlatforms() {
   }
 }
 
-// ---------- 签到统计 ----------
-
-let statsDays = 7
-
-/**
- * 生成统计卡片 HTML:概览 + 每日趋势 + 平台拆分
- * @param {object} s - /api/stats 响应
- * @returns {string}
- */
-function statsHtml(s) {
-  if (!s.totals.total) {
-    return `<div class="empty">近 ${s.days} 天还没有签到记录</div>`
-  }
-
-  const kpis = `<div class="stats-kpis">
-    <div class="stats-kpi"><span class="kpi-value">${s.totals.successRate}%</span><span class="kpi-label">新签成功率</span></div>
-    <div class="stats-kpi"><span class="kpi-value">${s.totals.ok}</span><span class="kpi-label">新签成功</span></div>
-    <div class="stats-kpi"><span class="kpi-value skip">${s.totals.already}</span><span class="kpi-label">已签到</span></div>
-    <div class="stats-kpi"><span class="kpi-value fail">${s.totals.fail}</span><span class="kpi-label">失败次数</span></div>
-    <div class="stats-kpi"><span class="kpi-value">${s.totals.total}</span><span class="kpi-label">总次数</span></div>
-  </div>`
-
-  // 柱高按当天总次数占最大值的比例;底部绿色是新签成功,中间灰色是「今日已签到」
-  const maxTotal = Math.max(1, ...s.daily.map((d) => d.total))
-  const bars = s.daily.map((d, i) => {
-    const totalHeight = Math.round((d.total / maxTotal) * 100)
-    const okHeight = d.total ? Math.round((d.ok / d.total) * 100) : 0
-    const skipHeight = d.total ? Math.round((d.already / d.total) * 100) : 0
-    const showLabel = s.days <= 7 || i % 5 === 0 || i === s.daily.length - 1
-    const bar = d.total
-      ? `<div class="stats-bar" style="height:${totalHeight}%"><div class="stats-bar-skip" style="height:${skipHeight}%"></div><div class="stats-bar-ok" style="height:${okHeight}%"></div></div>`
-      : ''
-    return `<div class="stats-day" title="${esc(d.date)} 新签 ${d.ok} / 已签 ${d.already} / 失败 ${d.fail}">
-      <div class="stats-bar-slot">${bar}</div>
-      <span class="stats-day-label">${showLabel ? esc(d.date.slice(5)) : ''}</span>
-    </div>`
-  }).join('')
-
-  const rows = s.byPlatform.map((p) => `<tr>
-    <td><span class="platform-tag ${tagClassFor(p.platform)}">${esc(p.name)}</span></td>
-    <td>${p.total}</td>
-    <td class="ok">${p.ok}</td>
-    <td class="skip">${p.already}</td>
-    <td class="fail">${p.fail}</td>
-    <td>${p.successRate}%</td>
-  </tr>`).join('')
-
-  return `${kpis}
-    <div class="stats-bars">${bars}</div>
-    <div class="stats-legend">
-      <span class="legend-item"><i class="legend-dot is-ok"></i>新签成功</span>
-      <span class="legend-item"><i class="legend-dot is-skip"></i>今日已签到</span>
-      <span class="legend-item"><i class="legend-dot is-fail"></i>失败</span>
-      <span class="legend-hint">成功率 = 新签成功 / 总次数;柱高等比于当天次数</span>
-    </div>
-    <table class="stats-table">
-      <thead><tr><th>平台</th><th>次数</th><th>新签</th><th>已签</th><th>失败</th><th>成功率</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>`
-}
-
-/** 加载并渲染签到统计 */
-async function loadStats() {
-  const el = document.getElementById('statsCard')
-  if (!el) return
-  try {
-    el.innerHTML = statsHtml(await api(`/api/stats?days=${statsDays}`))
-    document.getElementById('statsBtn7')?.classList.toggle('is-active', statsDays === 7)
-    document.getElementById('statsBtn30')?.classList.toggle('is-active', statsDays === 30)
-  } catch (e) {
-    el.innerHTML = `<div class="empty">加载失败:${esc(e.message)}</div>`
-  }
-}
-
-/**
- * 切换统计窗口
- * @param {number} days
- */
-function switchStatsDays(days) {
-  if (statsDays === days) return
-  statsDays = days
-  loadStats()
-}
-
 /**
  * 批量查询余额:仅后端实现了 fetchBalance 的平台会返回结果,
  * 查询结果已写回账号文件,随后 loadAccounts 即可读到
@@ -365,7 +259,7 @@ async function refresh() {
   await loadPlatforms()
   // 用户主动刷新才绕过缓存,60 秒轮询不查余额以免反复打平台接口
   await loadBalances(true)
-  await Promise.all([loadAccounts(), loadStats(), loadHistory(), loadNextRun(), loadSettings()])
+  await Promise.all([loadAccounts(), loadNextRun(), loadSettings()])
   if (stamp) {
     const now = new Date()
     const pad = (n) => String(n).padStart(2, '0')
@@ -384,8 +278,6 @@ async function checkinOne(btn, id) {
   try {
     const r = await api(`/api/accounts/${id}/checkin`, { method: 'POST' })
     toast(r.ok ? r.message : `签到失败:${r.message}${reasonHint(r.reason)}`, !r.ok)
-    loadStats()
-    loadHistory()
   } catch (e) {
     toast(e.message, true)
   } finally {
@@ -496,6 +388,65 @@ document.querySelectorAll('.modal-mask').forEach((mask) => {
   })
 })
 
+// ---------- 修改备注名 ----------
+
+let renamingId = null
+
+/**
+ * 打开改名弹层并预填当前备注名
+ * @param {string} id 账号 ID
+ */
+function openRenameModal(id) {
+  const account = accountsCache.find((a) => a.id === id)
+  if (!account) return toast('账号信息已过期,请刷新后重试', true)
+  renamingId = account.id
+  const input = document.getElementById('renameInput')
+  input.value = account.name || ''
+  openModal('renameModal')
+  input.select()
+}
+
+/**
+ * 保存备注名(只提交 name,凭证保持原样)
+ * @param {HTMLButtonElement} [btn]
+ */
+async function submitRename(btn) {
+  const id = renamingId
+  if (!id) return
+  const input = document.getElementById('renameInput')
+  const name = input.value.trim()
+  if (!name) return toast('备注名不能为空', true)
+  const account = accountsCache.find((a) => a.id === id)
+  if (account && name === account.name) {
+    closeModal('renameModal')
+    return
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = '保存中...' }
+  try {
+    const r = await api(`/api/accounts/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    })
+    closeModal('renameModal')
+    renamingId = null
+    toast(`备注名已更新为「${r.name}」`)
+    loadAccounts()
+  } catch (e) {
+    toast(`保存失败:${e.message}`, true)
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '保存' }
+  }
+}
+
+document.getElementById('renameInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    submitRename(document.getElementById('renameSubmitBtn'))
+  }
+})
+
 async function removeAccount(id) {
   const account = accountsCache.find((a) => a.id === id)
   const ok = await openConfirm(`确定删除账号「${account ? account.name : id}」?删除后不再参与签到,历史记录会保留。`)
@@ -510,11 +461,9 @@ async function removeAccount(id) {
 }
 
 refresh()
-// 定时刷新账号状态与历史,自动签到结束后卡片徽标无需手动刷新页面
+// 定时刷新账号状态,自动签到结束后卡片徽标无需手动刷新页面
 setInterval(() => {
   if (document.hidden) return
   loadAccounts()
-  loadStats()
-  loadHistory()
   loadNextRun()
 }, 60 * 1000)

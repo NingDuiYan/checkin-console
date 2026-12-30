@@ -32,22 +32,6 @@
   <div id="accountList"><div class="empty">加载中...</div></div>
 
   <div class="section-title">
-    <span>签到统计</span>
-    <span class="rule"></span>
-    <span class="stats-switch">
-      <button type="button" class="btn-ghost btn-xs" id="statsBtn7" onclick="switchStatsDays(7)">近 7 天</button>
-      <button type="button" class="btn-ghost btn-xs" id="statsBtn30" onclick="switchStatsDays(30)">近 30 天</button>
-    </span>
-  </div>
-  <div class="card stats-card" id="statsCard"><div class="empty">加载中...</div></div>
-
-  <div class="section-title">
-    <span>签到记录 · 最近 50 条</span>
-    <span class="rule"></span>
-  </div>
-  <div class="card" id="historyList"><div class="empty">暂无记录</div></div>
-
-  <div class="section-title">
     <span>系统设置 · 调度与通知</span>
     <span class="rule"></span>
   </div>
@@ -153,6 +137,21 @@
     <div class="modal-actions">
       <button class="btn-ghost" onclick="closeConfirm(false)">取消</button>
       <button class="btn-danger-solid" onclick="closeConfirm(true)">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- 修改备注名弹层:只改名称,不动凭证 -->
+<div class="modal-mask" id="renameModal" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+  <div class="modal modal-sm">
+    <h2 id="renameModalTitle">修改备注名</h2>
+    <div class="field">
+      <label for="renameInput">备注名</label>
+      <input id="renameInput" placeholder="如「大号」「小号」" autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button class="btn-ghost" onclick="closeModal('renameModal')">取消</button>
+      <button class="btn-primary" id="renameSubmitBtn" onclick="submitRename(this)">保存</button>
     </div>
   </div>
 </div>

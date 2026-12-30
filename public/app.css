@@ -138,6 +138,20 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .btn-danger:hover:not(:disabled) { border-color: var(--fail); background: rgba(180, 105, 90, .08); }
 .btn-danger-solid { background: var(--fail); color: #15120c; border: 1px solid var(--fail); }
 .btn-danger-solid:hover:not(:disabled) { background: #c67b6a; border-color: #c67b6a; }
+/* 名称旁的行内编辑按钮:不占操作按钮行,移动端也不会挤 */
+.btn-inline {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: .06em;
+  padding: 2px 4px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-strong);
+}
+.btn-inline:hover { color: var(--gold-soft); text-decoration-color: var(--gold); }
 .card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .card-actions button { padding: 8px 13px; font-size: 12px; }
 
@@ -349,7 +363,6 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .stats-table tr:last-child td { border-bottom: none; }
 
 /* ---------- 记录 ---------- */
-#historyList { padding: 6px 18px; }
 .history-item {
   display: grid;
   grid-template-columns: auto auto 1fr;
