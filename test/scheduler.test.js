@@ -243,4 +243,40 @@ describe('lib/scheduler', () => {
     assert.equal(allResults.length, 2)
     assert.deepEqual(allResults.map((r) => r.accountName).sort(), ['快号', '慢号'])
   })
+
+  it('maybeRunDaily 并发调用只执行一次,不重复请求平台', async () => {
+    let calls = 0
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    adapters.register({
+      id: '_daily_lock_mock',
+      name: 'DailyLockMock',
+      credentialSchema: [],
+      async checkin() {
+        calls += 1
+        await gate
+        return { ok: true, already: false, expired: false, message: 'ok' }
+      },
+    })
+    store.addAccount({ platform: '_daily_lock_mock', name: '并发自动号', credential: {} })
+    store.saveSettings({
+      schedule: { enabled: true, hour: 0, minute: 0, retryIntervalMinutes: 30, maxAttempts: 3 },
+    })
+
+    const first = scheduler.maybeRunDaily()
+    const second = scheduler.maybeRunDaily()
+    release()
+    const [r1, r2] = await Promise.all([first, second])
+    assert.equal(r1.length, 1)
+    assert.equal(r2, null, '进行中的自动签到不应被重复触发')
+    assert.equal(calls, 1)
+  })
+
+  it('start 重复调用不叠加定时器,stop 后可再次启动', () => {
+    scheduler.start()
+    scheduler.start()
+    scheduler.stop()
+    scheduler.start()
+    scheduler.stop()
+  })
 })

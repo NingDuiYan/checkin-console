@@ -13,10 +13,13 @@
 
 ```text
 auto-checkin-server/
-├── server.js                   # Express 应用工厂 createApp/startServer、本机 Origin 校验、API 路由、绑定会话管理与优雅退出
+├── server.js                   # Express 应用工厂 createApp/startServer、Host/Origin 本机校验、API 路由、绑定会话管理与优雅退出
 ├── lib/
-│   ├── store.js                # data/ 下 JSON 文件的防损坏/类型校验读取、原子写入、凭证加解密、账号 CRUD 与 updateAccount
-│   ├── crypto.js               # 凭证 AES-256-GCM 加解密(密钥在独立钥匙串文件,兼容旧明文并渐进迁移)
+│   ├── store.js                # data/ 下 JSON 文件的防损坏/类型校验读取、原子写入、凭证/通知密钥加解密、账号 CRUD 与元数据读取
+│   ├── crypto.js               # 凭证与通知密钥 AES-256-GCM 加解密(密钥在独立钥匙串文件,兼容旧明文并渐进迁移)
+│   ├── channels.js             # 通知渠道定义(Server酱 / Bark / Telegram;secret 字段标记与必填项)
+│   ├── settings.js             # 应用设置领域逻辑(公开设置视图、合并保存、secret 留空保留原值)
+│   ├── util.js                 # 公共工具(mapWithConcurrency 有限并发遍历)
 │   ├── lock.js                 # 单实例锁(同一 DATA_DIR 只允许一个服务进程)
 │   ├── accounts.js             # 账号领域逻辑（凭证脱敏/校验、按平台判重新增与更新、本机 Trae 登录态读取、历史兜底）
 │   ├── browser.js              # 无头浏览器启动（chrome -> msedge -> bundled）与共享实例懒加载/空闲回收
@@ -40,6 +43,7 @@ auto-checkin-server/
 │   └── stats.js                # 签到统计(近 7/30 天成功率、每日趋势、按平台/账号拆分);仅保留接口,前端已不展示
 ├── scripts/
 │   ├── decrypt-token.js        # 本机 Trae 桌面端 storage.json 解密提取 token 与 deviceId
+│   ├── check-syntax.js         # npm run check 入口:动态遍历全部 JS 文件执行 node --check
 │   └── service/                # Windows 计划任务常驻（登录自启、隐藏窗口、崩溃自动重启）
 │       ├── start-hidden.vbs    # 由计划任务调用，隐藏窗口启动 node 并把日志写入 logs/service.log
 │       ├── install.ps1         # 注册计划任务（可指定端口）
@@ -51,18 +55,19 @@ auto-checkin-server/
 │   ├── bind.js                 # 添加/更新账号弹层、openModal/closeModal 焦点管理与扫码绑定流程（含取消绑定）
 │   └── settings.js             # 定时调度与通知推送设置
 ├── test/
-│   ├── store.test.js           # 存储层单元测试（CRUD、updateAccount、坏文件兜底、1000 条裁剪、凭证加密与迁移）
+│   ├── store.test.js           # 存储层单元测试（CRUD、updateAccount、坏文件兜底、1000 条裁剪、凭证加密与迁移、元数据与密文保留、批量余额）
+│   ├── settings.test.js        # 应用设置测试(secret 留空保留、只改 onlyFail 不清渠道、非法调度不写盘、密钥加密落盘与旧明文迁移)
 │   ├── adapters.test.js        # 适配器注册表、doCheckin 分发/失败原因归一化与各平台响应、余额映射测试
-│   ├── scheduler.test.js       # 调度策略、参数校验、暂停开关、精准重试、getNextRun 与任务合并测试
+│   ├── scheduler.test.js       # 调度策略、参数校验、暂停开关、精准重试、getNextRun、并发互斥与任务合并测试
 │   ├── stats.test.js           # 统计口径(已签到与新签成功拆分、窗口裁剪、成功率)测试
 │   ├── lock.test.js            # 单实例锁(存活进程拒绝、残留锁接管、释放删除)测试
 │   ├── local.test.js           # 本机登录态读取(ZCode 明文/enc:v1 解密、MiniMax 记录挑选与过期兜底)测试
-│   └── api.test.js             # 随机端口 + 隔离 DATA_DIR 的 HTTP API 集成测试（含 CSRF 校验与单账号签到）
+│   └── api.test.js             # 随机端口 + 隔离 DATA_DIR 的 HTTP API 集成测试（含 CSRF、Host 校验与单账号签到）
 └── data/                       # 运行时数据（已 .gitignore，严禁提交或外传）
     ├── accounts.json           # 账号列表与凭证(凭证字段为 enc:v1 密文)、lastCheckin、lastBalance、updatedAt
     ├── history.json            # 最近 1000 条签到历史(含 reason 与余额快照)
     ├── state.json              # 调度状态（lastRunDate / lastAttemptDate / lastAttemptAt / lastAttempts）
-    └── settings.json           # 应用设置（schedule 调度参数 + notify 通知渠道配置与 onlyFail）
+    └── settings.json           # 应用设置（schedule 调度参数 + notify 通知渠道配置与 onlyFail,secret 字段为 enc:v1 密文）
 ```
 
 ## 3. 核心机制与设计约定
@@ -71,7 +76,7 @@ auto-checkin-server/
 - **统一入口**：单账号与批量签到统一走 `scheduler.runOne(account)` / `scheduler.runAll({ accounts })`，内部调用 `lib/checkin.js` 的 `doCheckin(account)` 并负责写历史与 `lastCheckin`，禁止在路由层重复实现落库逻辑。
 - **可配置调度**：`scheduler.getScheduleConfig()` 从 `data/settings.json` 的 `schedule` 字段读取配置（默认 `enabled: true, hour: 8, minute: 30, retryIntervalMinutes: 30, maxAttempts: 3`），修改后**实时生效**，无需重启服务。
 - **按账号精准重试**：`scheduler.needsCheckinToday(account, today)` 根据账号自身 `lastCheckin` 判断当天是否仍需签到；若适配器提供 `dayStart(now)`（如 Qoder 每天 10:00 换轮），则按该平台的轮次起点判断，而不是自然日；重试只跑未签成的账号，不会因部分账号成功而跳过失败账号。
-- **防重入与并发**：`scheduler.runAll()` 通过 `inFlight` 复用进行中的任务，并发上限 `CHECKIN_CONCURRENCY = 3`。
+- **防重入与并发**：`scheduler.runAll()` 通过 `inFlight` 复用进行中的任务，并发上限 `CHECKIN_CONCURRENCY = 3`；`maybeRunDaily()` 有执行互斥，长任务期间轮询不会重复进入；`scheduler.start()` 重复调用不会叠加定时器。
 - **手动全量补全**：`scheduler.runAllAccounts()` 会先等待进行中的自动任务结束，再补签剩余账号，并把当天已签成的账号补进结果，保证前端统计覆盖全部账号而非某个子集。
 - **状态展示一致**：`scheduler.getNextRun()` 以待签账号实际状态为准（而非仅看 `lastRunDate`），当天收工后新增账号会返回 `pending: true`，避免「显示明天、实际马上补签」的矛盾。
 - **浏览器复用**：需要浏览器上下文的适配器与 WorkBuddy 扫码绑定统一调用 `lib/browser.js` 的 `getSharedBrowser()`,单次签到/绑定只创建并关闭独立 `BrowserContext`，共享浏览器空闲 10 分钟后自动关闭；服务收到 `SIGINT`/`SIGTERM` 时调用 `closeSharedBrowser()` 清理进程。
@@ -83,9 +88,13 @@ auto-checkin-server/
 ### 3.2 存储层约定
 - 所有 JSON 读写必须通过 `lib/store.js` 的 `readJsonSafe`（含类型校验）与 `writeJsonAtomic`（写临时文件再 `renameSync`），禁止在其他模块直接用 `fs.writeFileSync` 写数据文件。
 - 存储层使用同步 I/O，在单线程事件循环下天然避免并发写覆盖，无需文件锁。
+- **按场景选择读取粒度**：需要凭证才能执行签到/余额/判重时用 `loadAccounts()`；只需要判断是否需要签到、展示状态等元数据时用 `loadAccountsMeta()`（不含凭证、不解密）；按 id 查单个账号用 `getAccount(id)`（只解密命中的账号）。
+- `updateAccountResult` / `updateAccountBalance` / `updateAccountBalances` 直接修改磁盘上的原始账号数据，已有凭证密文原样保留（不整体解密再重加密）；批量更新余额必须合并成一次 `updateAccountBalances` 写入。
+- 调度状态用 `store.updateState(patch)` 按字段合并写回，不要用任务开始前加载的旧对象整包覆盖，避免覆盖长任务期间的其他字段更新。
 - `updateAccount(id, patch)` 更新凭证时会保留原 `id`/`createdAt`，并在旧 `lastCheckin.ok === false` 时清除旧失败标注，避免界面继续误报过期。
 - 数据目录默认为 `./data`，可通过环境变量 `DATA_DIR` 覆盖（`store.getDataDir()` 动态解析，便于隔离测试）。
-- **凭证静态加密**：账号凭证经 `lib/crypto.js` 以 AES-256-GCM 加密后落盘（`enc:v1:iv:tag:data`），`loadAccounts()` 自动解密、`writeAccounts()` 自动加密；密钥在 `%APPDATA%\auto-checkin-server\keystore.json`（设置了 `DATA_DIR` 时落在该目录内，测试不会碰真实密钥），可用 `CHECKIN_KEYSTORE_DIR` 指定。旧明文账号可直接读取，下次写入自动迁移；钥匙串不可用或解密失败时退化为原文并告警，任何情况下都不得因加密问题损坏 `accounts.json`。
+- **凭证与通知密钥静态加密**：账号凭证与 `settings.json` 通知渠道中声明为 `secret` 的字段经 `lib/crypto.js` 以 AES-256-GCM 加密后落盘（`enc:v1:iv:tag:data`），`loadAccounts()` / `loadSettings()` 自动解密，`saveSettings()` 自动加密；渠道定义统一由 `lib/channels.js` 维护（secret 字段清单也在这里，新增渠道时 `store` 自动跟随加密）。密钥在 `%APPDATA%\auto-checkin-server\keystore.json`（设置了 `DATA_DIR` 时落在该目录内，测试不会碰真实密钥），可用 `CHECKIN_KEYSTORE_DIR` 指定。旧明文可直接读取，下次写入自动迁移；钥匙串不可用或解密失败时退化为原文并告警，任何情况下都不得因加密问题损坏数据文件。
+- **应用设置领域逻辑**：`GET /api/settings` 的公开视图组装与 `POST /api/settings` 的合并保存（secret 留空保留原值、只改 `onlyFail` 不清渠道、调度参数严格校验）统一放在 `lib/settings.js`，路由层只做 HTTP 转发。
 - **历史上限**：`store.HISTORY_LIMIT = 1000`，`lib/stats.js` 必须引用该常量而不是再写一个数字，否则 30 天统计会与裁剪口径不一致。
 
 ### 3.3 前后端协作约定
@@ -130,7 +139,7 @@ auto-checkin-server/
 | GET | `/api/history` | 最近 50 条签到历史（只读接口，前端已不展示） |
 | GET | `/api/stats?days=7\|30` | 签到统计（成功率、每日趋势、按平台/账号拆分；只读接口，前端已不展示，非法 `days` 回退 7 天） |
 | GET | `/api/settings` | 读取通知与调度设置（`secret` 字段仅返回 `configured: boolean`，不回显明文） |
-| POST | `/api/settings` | 保存通知和/或调度设置（支持独立更新；通知 `secret` 留空保持原值；调度参数严格校验） |
+| POST | `/api/settings` | 保存通知和/或调度设置（支持独立更新；通知 `secret` 留空保持原值；调度参数严格校验；secret 加密落盘） |
 | POST | `/api/notify/test` | 使用已保存配置发送测试通知 |
 
 ## 5. 如何新增平台适配器
@@ -164,14 +173,14 @@ module.exports = {
 }
 ```
 
-2. 在 `lib/adapters/index.js` 中 `register(require('./<platform>'))`，并将新文件加入 `package.json` 的 `check` 脚本。
+2. 在 `lib/adapters/index.js` 中 `register(require('./<platform>'))`；`npm run check` 会自动覆盖新文件，无需改脚本。
 3. 如需发外部 HTTP 请求，必须设置超时（如 `AbortSignal.timeout(20000)` 或 Playwright `timeout`）。
 4. 如需浏览器上下文，必须通过 `getSharedBrowser()` 获取实例并在 `finally` 中关闭 `ctx`（切勿关闭共享 `browser`）。
 
 ## 6. 安全红线与开发规范
 
 - **敏感数据保护**：严禁读取、打印、截图、上传或提交本项目 `data/` 下的真实凭证、Cookie、Token 与通知密钥；本机客户端凭据的使用边界见 6.1。
-- **本机防 CSRF**：`server.js` 对所有非 `GET/HEAD/OPTIONS` 请求校验 `Origin` 必须与本机 `Host` 同源，不要放宽跨域策略。
+- **本机防 CSRF 与 DNS rebinding**：`server.js` 对所有请求校验 `Host` 必须为本机回环地址（`127.0.0.1`/`localhost`/`::1`），并对所有非 `GET/HEAD/OPTIONS` 请求校验 `Origin` 必须与本机 `Host` 同源；两者都不能放宽。
 - **异步错误兜底**：Express 4 中所有 `async` 路由必须用 `wrap(...)` 包装，防止未捕获 rejection 导致进程崩溃。
 - **防 XSS**：前端 `public/app.js` 中所有动态插入 HTML 的文本与属性必须经过 `esc()` 转义。
 - **代码风格**：

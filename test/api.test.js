@@ -3,6 +3,7 @@
 const { describe, it, before, after } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 
@@ -221,6 +222,27 @@ describe('server HTTP API 集成测试', () => {
       body: JSON.stringify({ onlyFail: false, channels: {} }),
     })
     assert.equal(allowed.status, 200)
+  })
+
+  it('拒绝非本机 Host 的请求(防 DNS rebinding 读取本机 API)', async () => {
+    const statusOf = (urlPath) => new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1',
+        port: srv.port,
+        path: urlPath,
+        method: 'GET',
+        headers: { Host: `evil.example:${srv.port}` },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+
+    assert.equal(await statusOf('/api/accounts'), 403)
+    assert.equal(await statusOf('/api/settings'), 403)
+    assert.equal(await statusOf('/'), 403)
   })
 
   it('单账号签到写历史且凭证脱敏不暴露前缀', async () => {

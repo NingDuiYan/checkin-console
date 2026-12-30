@@ -54,7 +54,7 @@ npm start
 - `accounts.json`：账号与凭证（凭证字段为 AES-256-GCM 密文）、最近签到结果、最近余额
 - `history.json`：最近 1000 条签到历史（供接口与失败标注兜底，页面不再展示）
 - `state.json`：调度状态
-- `settings.json`：调度参数与通知配置
+- `settings.json`：调度参数与通知配置（通知渠道 secret 字段同样为 AES-256-GCM 密文）
 
 > 凭证密钥单独存放在 `%APPDATA%\auto-checkin-server\keystore.json`，不在 `data/` 里。**钥匙串丢失后旧凭证不可恢复**，迁移机器或重装前请一并备份钥匙串与 `data/accounts.json`；旧版明文账号可正常读取，下次保存时自动迁移为密文。
 
@@ -62,7 +62,7 @@ npm start
 
 ```bash
 npm start            # 启动服务
-npm run check        # 全量语法检查（后端 + 前端 + 脚本）
+npm run check        # 全量语法检查（动态遍历后端/前端/脚本/测试的 JS 文件）
 npm test             # 自动化测试（隔离临时 DATA_DIR，不触碰真实 data/）
 npm run extract:trae # 手动提取本机 Trae 登录态
 npm run service:install    # 注册 Windows 计划任务，登录自启 + 隐藏窗口
@@ -85,8 +85,11 @@ lib/
   local/               # 从本机客户端读取登录态
   scheduler.js         # 每分钟轮询调度、精准重试、并发控制、批量进度
   balance.js           # 余额批量查询（10 分钟缓存 + 并发上限）
-  store.js             # data/ 下 JSON 原子读写与凭证加解密
-  crypto.js            # 凭证 AES-256-GCM 加解密与钥匙串
+  settings.js          # 应用设置公开视图与合并保存（secret 留空保留原值）
+  channels.js          # 通知渠道定义（secret 字段标记，决定哪些字段加密落盘）
+  util.js              # 公共工具（有限并发遍历）
+  store.js             # data/ 下 JSON 原子读写与凭证/通知密钥加解密
+  crypto.js            # AES-256-GCM 加解密与钥匙串
   lock.js              # 单实例锁（同一数据目录只允许一个进程）
   checkin.js           # 签到分发与失败原因归一化
   notify.js            # 通知推送
@@ -123,8 +126,8 @@ data/                  # 运行时数据（禁止提交或外传）
 
 ## 安全与隐私
 
-- 服务默认只监听 `127.0.0.1`，所有写请求校验 `Origin` 必须与本机同源（防 localhost CSRF）。
-- 账号凭证以 AES-256-GCM 密文写入 `data/accounts.json`，密钥单独存放在用户目录的 `keystore.json`；通知渠道密钥（SENDKEY / DEVICE KEY / BOT TOKEN）目前仍是明文，整体仅适用于本机个人可信环境。
+- 服务默认只监听 `127.0.0.1`：所有请求校验 `Host` 必须为本机回环地址（防 DNS rebinding），所有写请求校验 `Origin` 必须与本机同源（防 localhost CSRF）。
+- 账号凭证与通知渠道密钥（SENDKEY / DEVICE KEY / BOT TOKEN）均以 AES-256-GCM 密文写入 `data/`，密钥单独存放在用户目录的 `keystore.json`；整体仍仅适用于本机个人可信环境。
 - 同一 `DATA_DIR` 只允许一个服务实例，重复启动会被实例锁直接拒绝，避免两个进程各自补签、重复写数据。
 - **禁止提交、上传、截图或外发 `data/`、`logs/`、`.env*`、`.trae/` 下的任何内容**；本仓库可公开，但提交历史必须保持不含个人邮箱与任何凭证（作者邮箱使用 GitHub noreply 地址），误提交需立即轮换凭证并清理历史，详见 [AGENTS.md](./AGENTS.md) 6.1 / 6.2。
 - 平台内部接口随时可能改版，失效时优先修改对应适配器文件。

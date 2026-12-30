@@ -1,7 +1,7 @@
 # 项目进度与维护记录（PROGRESS.md）
 
 最后更新：2026-12-30  
-当前阶段：**Phase 1.6.5 完成**（仓库迁移与隐私清理）  
+当前阶段：**Phase 1.6.6 完成**（性能、安全与代码整洁度优化）  
 开发与协作规范见：[AGENTS.md](./AGENTS.md)
 
 ---
@@ -19,12 +19,28 @@
 - [x] **Phase 1.6.3 — 性能、可观测性与安全加固**（2026-12-30 完成）
 - [x] **Phase 1.6.4 — 界面精简与账号改名入口**（2026-12-30 完成）
 - [x] **Phase 1.6.5 — 仓库迁移与隐私清理**（2026-12-30 完成）
+- [x] **Phase 1.6.6 — 性能、安全与整洁度优化**（2026-12-30 完成）
 - [ ] **Phase 1.6 — 更多平台适配器与部署体验**（规划中）
 - [ ] **Phase 2 — 多用户公网化（方案 B）**（按需启动，暂缓）
 
 ---
 
 ## 2. 已完成里程碑
+
+### Phase 1.6.6：性能、安全与整洁度优化（2026-12-30）
+
+目标：按代码审查清单逐项优化，保持现有功能与 API 不变。
+
+- **余额缓存不再被绕过**（`public/app.js` / `public/index.html`）：`refresh(force)` 默认复用后端 10 分钟缓存，只有工具栏「刷新」按钮传 `refresh(true)`；初始化、添加/删除/改凭证后的刷新不再各打一轮平台余额接口。同时给 `refresh()` 加进行中任务复用（并发去重），`checkinOne` 去掉重绘后对已脱离 DOM 旧按钮的冗余还原。
+- **全请求 Host 校验**（`server.js`）：所有请求（含 GET 与静态资源）的 `Host` 必须是 `127.0.0.1` / `localhost` / `::1`，否则 403，封堵 DNS rebinding 借用恶意域名读取本机 API；原有写操作 `Origin` 同源校验保留。
+- **存储层不再整包解密/重加密**（`lib/store.js`）：新增 `loadAccountsMeta()`（不含凭证、不解密）供调度判断、`getNextRun` 与手动全量筛选使用；`updateAccountResult` / `updateAccountBalance` / 新增的 `updateAccountBalances` 直接改原始账号文件，凭证密文原样保留（密文不漂移），残留明文仍在写盘时迁移为密文；`getAccount` 只解密命中的单个账号。
+- **余额批量落盘**（`lib/balance.js`）：批量查询结果合并为一次 `updateAccountBalances` 写盘，不再逐账号重写 `accounts.json`。
+- **调度器加固**（`lib/scheduler.js`）：`start()` 重复调用不叠加定时器；`maybeRunDaily` 加执行互斥（长任务期间轮询不重复进入）；状态写回改用 `store.updateState(patch)` 按字段合并，避免用开始前的旧状态整包覆盖。
+- **设置逻辑抽取与测试**（新增 `lib/settings.js`、`lib/channels.js`）：`GET/POST /api/settings` 的视图组装与合并逻辑从路由移到 `lib/settings.js`（渠道定义独立为纯数据 `lib/channels.js`），新增 `test/settings.test.js` 覆盖 secret 留空保留、只改 `onlyFail` 不清空渠道、非法调度不写盘、公开视图不回显密钥。
+- **通知密钥加密**（`lib/store.js`）：`settings.json` 里声明为 `secret` 的渠道字段（SENDKEY / Bark deviceKey / Telegram botToken 与 chatId）复用 `lib/crypto.js` 加密落盘（`enc:v1:`），读取自动解密；旧版明文配置兼容读取并在下次保存时迁移，Bark 自建地址等非 secret 字段保持明文。
+- **公共工具抽取与动态语法检查**：`mapWithConcurrency` 抽到 `lib/util.js`（调度器与余额查询共用）；`npm run check` 改为 `scripts/check-syntax.js` 动态遍历 `server.js` 与 `lib/`、`public/`、`scripts/`、`test/` 下全部 JS，新增模块无需再维护文件列表。
+- **死样式清理**（`public/app.css`）：删除已无引用的统计/记录板块规则（`.stats-*`、`.kpi-*`、`.legend-*`、`.history-item`、`.h-*`）与移动端对应规则，以及不再使用的 `--panel-soft` 变量；只读接口 `/api/stats`、`/api/history` 按约定保留。
+- **验证**：`npm run check` 37 个文件通过；`npm test` 55 项全绿（新增元数据读取、密文不重加密、批量余额、设置合并与密钥加密、Host 校验、自动签到并发互斥等回归用例）。
 
 ### Phase 1.6：AI 编程平台适配器扩展（进行中）
 
@@ -168,7 +184,7 @@
 
 ## 3. 当前已知限制与技术债
 
-1. **敏感数据加密范围有限**：`data/accounts.json` 的账号凭证已用 AES-256-GCM 静态加密（密钥在用户目录的 `keystore.json`），但 `data/settings.json` 里的通知密钥（Server酱 SENDKEY、Bark deviceKey、Telegram botToken）仍是明文；整体仍只适用于本机个人可信环境，公网部署前必须补通知密钥加密与访问鉴权。钥匙串文件丢失后旧凭证不可恢复，改动前请先备份 `data/accounts.json`。
+1. **敏感数据加密范围**：`data/accounts.json` 的账号凭证与 `data/settings.json` 中的通知密钥均以 AES-256-GCM 静态加密（密钥在用户目录的 `keystore.json`），但整体仍只适用于本机个人可信环境，公网部署前还需补访问鉴权与 HTTPS。钥匙串文件丢失后旧凭证/通知密钥不可恢复，改动前请先备份 `data/accounts.json`。
 2. **版本控制**：远程 `origin` 为公开仓库，提交历史已清理个人邮箱并统一使用 GitHub noreply 作者地址；提交前按 [AGENTS.md](./AGENTS.md) 6.1 / 6.2 复核忽略规则，确保 `data/`、`logs/`、`.env*`、本机客户端凭据与截图不会进入仓库，新提交保持 noreply 作者邮箱。
 3. **无头扫码流程依赖页面 DOM**：WorkBuddy 扫码绑定依赖目标登录页按钮与二维码结构，若目标站点改版需同步调整 `lib/bind/workbuddy.js` 中的选择器；绑定会话保存在内存中，服务重启后需重新发起。
 
@@ -184,8 +200,8 @@
 - [ ] **多渠道通知扩展**：按需增加飞书 / 钉钉 / 企业微信 Webhook、Webhook 自定义模板。
 - [x] **签到统计面板**：按账号/平台统计近 7/30 天签到成功率与每日趋势（历史未记录积分数值，故不做积分变化曲线）。*Phase 1.6.4 起前端不再展示，`GET /api/stats` 与 `lib/stats.js` 保留为只读接口。*
 - [ ] **账号独立计划**：支持单个账号自定义签到时间或临时禁用（不参与批量自动签到）。
-- [ ] **通知密钥加密**：`settings.json` 中的 SENDKEY / deviceKey / botToken 复用 `lib/crypto.js` 加密。
-- [ ] **清理无引用的统计/记录样式**：`public/app.css` 中 `.stats-*` 与 `.history-item` 等规则已无引用，可按需删除。
+- [x] **通知密钥加密**：`settings.json` 中的 SENDKEY / deviceKey / botToken 复用 `lib/crypto.js` 加密（Phase 1.6.6 完成）。
+- [x] **清理无引用的统计/记录样式**：`public/app.css` 中 `.stats-*` 与 `.history-item` 等规则已删除（Phase 1.6.6 完成）。
 
 ### P3（部署与远期可选）
 - [x] **本机常驻运行方案（Windows 计划任务）**：登录自启、隐藏窗口、崩溃自动重启，日志落 `logs/service.log`；PM2 / Docker 方案暂不需要。

@@ -247,18 +247,35 @@ async function loadBalances(force) {
   }
 }
 
+// 进行中的刷新任务:初始化/操作后刷新/轮询可能重叠,复用同一次刷新避免并发请求
+let refreshInFlight = null
+
 /**
  * 刷新全部数据并更新「最后更新」时间
  * 先查余额(会落库)再拉账号列表,保证卡片拿到的是本次查询结果
+ * @param {boolean} [force=false] 是否绕过余额缓存强制请求平台;默认复用 10 分钟缓存
+ * @returns {Promise<void>}
  */
-async function refresh() {
+function refresh(force = false) {
+  if (refreshInFlight) return refreshInFlight
+  refreshInFlight = doRefresh(force === true).finally(() => {
+    refreshInFlight = null
+  })
+  return refreshInFlight
+}
+
+/**
+ * @param {boolean} force
+ */
+async function doRefresh(force) {
   const stamp = document.getElementById('lastUpdated')
   const btn = document.getElementById('btnRefresh')
   if (stamp) stamp.textContent = '查询中...'
   if (btn) { btn.disabled = true; btn.textContent = '刷新中...' }
   await loadPlatforms()
-  // 用户主动刷新才绕过缓存,60 秒轮询不查余额以免反复打平台接口
-  await loadBalances(true)
+  // 只有用户主动点击「刷新」才绕过缓存,初始化与操作后刷新都复用 10 分钟缓存,
+  // 避免每次打开页面/添加账号都打一轮平台余额接口
+  await loadBalances(force)
   await Promise.all([loadAccounts(), loadNextRun(), loadSettings()])
   if (stamp) {
     const now = new Date()
@@ -284,8 +301,6 @@ async function checkinOne(btn, id) {
     // 无论成功失败都重绘一次,让轮询期间可能被替换的按钮恢复正确状态
     checkinBusy.delete(id)
     loadAccounts()
-    btn.disabled = false
-    btn.textContent = '立即签到'
   }
 }
 

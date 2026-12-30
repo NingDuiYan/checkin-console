@@ -124,4 +124,42 @@ describe('lib/store', () => {
     assert.ok(!migrated.includes('legacy_plain_token'), '写入后应迁移为密文')
     assert.equal(store.getAccount('legacy').credential.token, 'legacy_plain_token')
   })
+
+  it('loadAccountsMeta 返回不含凭证的元数据', () => {
+    const acc = store.addAccount({
+      platform: 'trae',
+      name: '元数据号',
+      credential: { token: 'meta_secret_token' },
+    })
+    store.updateAccountResult(acc.id, { ok: true, message: 'ok' })
+
+    const meta = store.loadAccountsMeta()
+    assert.equal(meta.length, 1)
+    assert.equal(meta[0].id, acc.id)
+    assert.equal(meta[0].name, '元数据号')
+    assert.equal(meta[0].lastCheckin.ok, true)
+    assert.equal(meta[0].credential, undefined, '元数据不应包含凭证')
+    assert.ok(!JSON.stringify(meta).includes('meta_secret_token'))
+  })
+
+  it('更新签到结果/余额不改动已有凭证密文,余额支持批量一次写盘', () => {
+    const a1 = store.addAccount({ platform: 'trae', name: '号1', credential: { token: 'tok_a1' } })
+    const a2 = store.addAccount({ platform: 'trae', name: '号2', credential: { token: 'tok_a2' } })
+    const rawBefore = JSON.parse(fs.readFileSync(path.join(tmpDir, 'accounts.json'), 'utf8'))
+    const cipherBefore = rawBefore.map((a) => a.credential.token)
+    assert.ok(cipherBefore.every((v) => String(v).startsWith('enc:v1:')))
+
+    store.updateAccountResult(a1.id, { ok: true, message: 'ok' })
+    const rawAfterResult = JSON.parse(fs.readFileSync(path.join(tmpDir, 'accounts.json'), 'utf8'))
+    assert.deepEqual(rawAfterResult.map((a) => a.credential.token), cipherBefore, '只更新结果不应重新加密凭证')
+
+    store.updateAccountBalances({
+      [a1.id]: { label: '总积分', value: 100, unit: '分' },
+      [a2.id]: { label: '剩余额度', value: 20, unit: '元' },
+    })
+    const rawAfterBalance = JSON.parse(fs.readFileSync(path.join(tmpDir, 'accounts.json'), 'utf8'))
+    assert.deepEqual(rawAfterBalance.map((a) => a.credential.token), cipherBefore, '批量更新余额不应重新加密凭证')
+    assert.equal(store.getAccount(a1.id).lastBalance.value, 100)
+    assert.equal(store.getAccount(a2.id).lastBalance.label, '剩余额度')
+  })
 })

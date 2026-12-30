@@ -23,6 +23,7 @@ const accounts = require('./lib/accounts')
 const stats = require('./lib/stats')
 const balance = require('./lib/balance')
 const lock = require('./lib/lock')
+const settings = require('./lib/settings')
 const { runBindSession, MAX_BIND_SESSIONS } = require('./lib/bind/workbuddy')
 const { closeSharedBrowser } = require('./lib/browser')
 
@@ -56,6 +57,11 @@ function createApp() {
   const bindSessions = new Map()
 
   app.use(express.json())
+  // 所有请求都校验 Host 必须是本机回环地址,防止 DNS rebinding 借用恶意域名读取本机 API
+  app.use((req, res, next) => {
+    if (isLocalHostHeader(req.headers.host)) return next()
+    return res.status(403).json({ error: '已拒绝非本机 Host 的请求' })
+  })
   app.use(express.static(path.join(__dirname, 'public')))
 
   // 本机同源校验(防 localhost CSRF)
@@ -366,26 +372,7 @@ function createApp() {
 
   /** 读取设置:通知渠道 secret 不回显明文,附带当前调度配置 */
   app.get('/api/settings', (req, res) => {
-    const saved = store.loadSettings()
-    const savedNotify = saved.notify || {}
-    const channels = notify.channelDefs().map((def) => ({
-      id: def.id,
-      label: def.label,
-      fields: def.fields.map((f) => {
-        const value = String(savedNotify.channels?.[def.id]?.[f.key] || '')
-        return {
-          key: f.key,
-          label: f.label,
-          secret: f.secret === true,
-          configured: value !== '',
-        }
-      }),
-    }))
-    res.json({
-      onlyFail: savedNotify.onlyFail === true,
-      channels,
-      schedule: scheduler.getScheduleConfig(),
-    })
+    res.json(settings.getPublicSettings())
   })
 
   /**
@@ -393,45 +380,11 @@ function createApp() {
    * 通知 secret 字段留空提交表示保持原值
    */
   app.post('/api/settings', (req, res) => {
-    const body = req.body || {}
-    const cur = store.loadSettings()
-    const next = { ...cur }
-
-    if (body.channels !== undefined || body.onlyFail !== undefined) {
-      const curNotify = cur.notify || {}
-      const nextNotify = {
-        ...curNotify,
-        // 未提交 onlyFail 时沿用原值,避免「只改渠道」顺手把仅失败推送关掉
-        onlyFail: body.onlyFail === undefined ? curNotify.onlyFail === true : body.onlyFail === true,
-      }
-      // 未提交 channels 时保留原有渠道配置,避免只改 onlyFail 把 Bark 地址等非 secret 字段清空
-      if (body.channels !== undefined && body.channels !== null) {
-        const incoming = body.channels || {}
-        nextNotify.channels = {}
-        for (const def of notify.channelDefs()) {
-          const old = curNotify.channels?.[def.id] || {}
-          const incomingCh = incoming[def.id] || {}
-          const merged = {}
-          for (const f of def.fields) {
-            const v = String(incomingCh[f.key] ?? '').trim()
-            merged[f.key] = (f.secret && v === '') ? (old[f.key] || '') : v
-          }
-          nextNotify.channels[def.id] = merged
-        }
-      }
-      next.notify = nextNotify
+    const result = settings.applySettingsPatch(req.body)
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error })
     }
-
-    if (body.schedule !== undefined) {
-      const checked = scheduler.validateScheduleInput(body.schedule)
-      if (!checked.ok) {
-        return res.status(400).json({ error: checked.error })
-      }
-      next.schedule = checked.value
-    }
-
-    store.saveSettings(next)
-    res.json({ ok: true, schedule: scheduler.getScheduleConfig() })
+    res.json({ ok: true, schedule: result.schedule })
   })
 
   /** 发送测试通知(使用已保存的配置) */
