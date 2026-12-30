@@ -32,6 +32,7 @@ auto-checkin-server/
 │   │   ├── zcode.js            # 本机 ZCode 登录态读取（AES-256-GCM 解密，`enc:v2:os` 走系统钥匙串）
 │   │   └── minimax.js          # 本机 MiniMax Code 登录态读取（只读 access token，不替客户端刷新）
 │   ├── checkin.js              # 统一签到分发器 doCheckin(account)，屏蔽平台差异与异常兜底
+│   ├── balance.js              # 积分余额批量查询（账号列表展示，未实现 fetchBalance 的平台跳过）
 │   ├── scheduler.js            # 每分钟轮询调度（网页可配置时刻/开关/重试、按账号精准重试、并发控制、防重入、触发推送）
 │   ├── notify.js               # 签到结果推送（Server酱 / Bark / Telegram，支持仅失败推送与测试通知）
 │   └── stats.js                # 签到统计（近 7/30 天成功率、每日趋势、按平台/账号拆分）
@@ -91,6 +92,7 @@ auto-checkin-server/
 - `zcode`：`GET {zcode.z.ai}/api/v1/marketing/touch?seq=0` 读横幅投放，递归找 `claim_zcode_plan` 的 `plan_id`，再 `POST /api/v1/zcode-plan/billing/claim` 逐个领取。业务码 0 成功、1003 已领、1004 无资格、3002 限流、3007 需客户端安全校验（只能提示去 App 领取）。凭证是客户端会话 token，不是 GLM Coding Plan 的 API Key；请求必须带 `X-ZCode-App-Version`（版本过低时横幅 feed 直接返回空）。支持从本机读取（`lib/local/zcode.js` 解密 `~/.zcode/v2/credentials.json` 的 `zcodejwttoken`，兼容明文 / `enc:v1` / `enc:v2:env` / `enc:v2:os`）。
 - `minimax`：`GET/POST {origin}/minimax-cloud/api/v1/signin/{status,claim}?timezone_id=<IANA>`，必须带 `x-timestamp` 与 `x-signature = md5(时间戳 + 盐 + 请求体)`；`agent.minimax.io` 会 307 跳到 `agent.minimaxi.com`，因此自行跟随重定向并保留 `Authorization`（交给 fetch 跟随会丢 token）。`region=cn` 用 `agent.minimax.cn`。签到表 `status`：2 可领、3 已领；`claim_result`：1 成功、2 今天已领。支持从本机读取（`lib/local/minimax.js` 读 `~/.minimax/auth/<env>/<region>/mcode-public/auth.json`，取过期时间最晚的一条并只读不刷新）。
 - 平台内部接口随时可能改版，适配器只依赖抓到的请求形态；失效时优先修改对应适配器文件，不要在路由层做平台特判。
+- **余额接口**：账号列表展示的总余额由适配器可选钩子 `fetchBalance` 提供，`GET /api/balances` 批量查询后写回 `account.lastBalance`（`{label, value, unit, time}`）。已实现：Trae（`POST /trae/api/v2/pay/ide_user_ent_usage` → `data.total_balance`）、Qoder（PAT 换 jobToken 后 `GET /api/v2/quota/usage` → `userQuota.remaining`）、ZCode（`GET /api/v1/zcode-plan/billing/balance?app_version=` → `data.balances[].remaining_units` 求和）、WorkBuddy（cookie 上下文 `POST /billing/meter/get-user-resource-summary` → `data.TotalCredits`）；MiniMax 没有余额接口，保持不支持。签到积分（如 Trae 的 `credits`）不是账户总余额，不要混用。
 
 ## 4. HTTP API 概览
 
@@ -98,7 +100,8 @@ auto-checkin-server/
 |---|---|---|
 | GET | `/api/status` | 调度状态 `{ enabled, scheduleTime, retryIntervalMinutes, maxAttempts, nextRunAt, pending }` |
 | GET | `/api/platforms` | 已注册平台元信息与 `credentialSchema` |
-| GET | `/api/accounts` | 账号列表（按适配器 schema 通用脱敏，含 `lastCheckin`） |
+| GET | `/api/accounts` | 账号列表（按适配器 schema 通用脱敏，含 `lastCheckin` 与 `lastBalance`） |
+| GET | `/api/balances` | 查询各账号积分/额度余额（仅实现 `fetchBalance` 的平台），结果写回账号 `lastBalance` |
 | POST | `/api/accounts` | 通用添加账号 `{ platform, name?, credential }`（按 schema 校验并去重） |
 | PUT | `/api/accounts/:id` | 更新已有账号 `{ name?, credential? }`（判重排除自身，冲突返回 409） |
 | DELETE | `/api/accounts/:id` | 删除账号 |
@@ -137,6 +140,10 @@ module.exports = {
     // { ok: boolean, expired: boolean, already?: boolean, message: string }
     return { ok: true, expired: false, message: '签到成功' }
   },
+  // 可选钩子：账号列表展示余额，返回 { ok, label, value, unit?, expired?, message }
+  async fetchBalance(credential) {
+    return { ok: true, label: '总积分', value: 1234, message: '账户总积分 1234' }
+  },
 }
 ```
 
@@ -171,6 +178,19 @@ module.exports = {
   - `git diff --cached --stat` 复核改动范围，必要时 `git diff --cached` 逐行确认；
   - 发现敏感文件已进入暂存区：`git restore --staged <file>` 后从工作区删除，不要直接提交。
 - **一旦误提交**：删除文件并不能消除历史中的泄露，必须立即在对应平台**轮换凭证/密钥**（重新登录客户端或重新生成 PAT），再清理历史（`git filter-repo` 等），并把事件记录到 [PROGRESS.md](./PROGRESS.md) 的技术债里。
+
+### 6.2 推送到远程仓库前的隐私检查（硬性）
+
+- **仓库必须私有**：本项目是个人自用工具，禁止推送到公开仓库或公开 fork；推送前先 `git remote -v` 确认目标仓库，拿不准就不要推。
+- **只暂存明确文件**：禁止 `git add -A`、`git add .`、`git commit -a`，逐个 `git add <具体文件>`，避免把运行时产物、截图、临时脚本一并带上。
+- **推送前三项自检**（缺一不可）：
+  - `git status --short`：不应出现 `data/`、`data*/`、`logs/`、`*.log`、`.env*`、`.trae/`、截图/导出文件；
+  - `git diff --cached --stat`：确认改动范围与提交信息一致，必要时 `git diff --cached` 逐行复核；
+  - `git ls-files`：抽查是否已有敏感文件被跟踪——**文件一旦被跟踪，`.gitignore` 就不再生效**。
+- **验证忽略规则确实生效**：`git check-ignore -v data/accounts.json logs/service.log .trae/mcp.json` 应逐条命中；不要为了「图方便」改动 `.gitignore` 现有规则。
+- **首次推送前扫描文件名**：`git ls-files | Select-String -Pattern 'data/|logs/|\.env|\.trae/|\.png$|\.jpg$|\.har$|\.zip$'`，命中即先排查。
+- **推送操作约束**：不执行 `git push --force` / `--force-with-lease` 覆盖远程历史；不跳过 hook、不加 `--no-verify`；直推 `main`/`master` 前再次确认远程归属。
+- **误推后的处置**：立即在对应平台**轮换凭证**（Trae / ZCode 重新登录、MiniMax 刷新登录、Qoder 重新生成 PAT、WorkBuddy 重新扫码），再用 `git filter-repo` 清理历史并更新远程，最后把事件与轮换时间写入 [PROGRESS.md](./PROGRESS.md) 的技术债。仅在最新提交里删除文件**不能**消除历史中的泄露。
 
 ## 7. 常用命令与测试验证规范
 

@@ -98,7 +98,15 @@ body::before {
 }
 
 /* ---------- 操作区 ---------- */
-.toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.toolbar-stamp {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: .08em;
+  color: var(--muted);
+  white-space: nowrap;
+}
 button {
   font-family: var(--font-sans);
   border-radius: 2px;
@@ -126,6 +134,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   font-size: 12px;
 }
 .btn-danger:hover:not(:disabled) { border-color: var(--fail); background: rgba(180, 105, 90, .08); }
+.btn-danger-solid { background: var(--fail); color: #15120c; border: 1px solid var(--fail); }
+.btn-danger-solid:hover:not(:disabled) { background: #c67b6a; border-color: #c67b6a; }
 .card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .card-actions button { padding: 8px 13px; font-size: 12px; }
 
@@ -225,14 +235,30 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   white-space: nowrap;
   flex-shrink: 0;
 }
-.account-cred {
+/* 上次签到与积分余额同一行展示(凭证长度收进 aria/title,不再占视线) */
+.account-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin-top: 4px;
+}
+.account-last {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: .02em;
-  margin-top: 3px;
-  word-break: break-all;
 }
+.account-last.is-fail { color: var(--fail); }
+.account-balance {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: .02em;
+  color: var(--gold-soft);
+  white-space: nowrap;
+}
+.account-balance b { font-weight: 500; }
+.account-balance i { font-style: normal; color: var(--muted); margin-left: 3px; }
 .empty {
   color: var(--muted);
   text-align: center;
@@ -242,6 +268,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   border: 1px dashed var(--line);
   border-radius: 3px;
 }
+/* 卡片内的空状态不再叠加一层虚线框 */
+.card .empty { border: none; padding: 26px 0; }
 
 /* ---------- 签到统计 ---------- */
 .stats-card { padding: 16px 18px; }
@@ -279,6 +307,20 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   background: var(--fail);
 }
 .stats-bar-ok { width: 100%; background: var(--ok); }
+.stats-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 10px 0 2px;
+  font-size: 11px;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-dot { width: 7px; height: 7px; border-radius: 1px; display: inline-block; }
+.legend-dot.is-ok { background: var(--ok); }
+.legend-dot.is-fail { background: var(--fail); }
+.legend-hint { margin-left: auto; font-family: var(--font-mono); font-size: 10px; opacity: .8; }
 .stats-day-label {
   font-family: var(--font-mono);
   font-size: 9.5px;
@@ -369,6 +411,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   letter-spacing: .06em;
   margin-bottom: 18px;
 }
+.modal-sm { max-width: 380px; }
+.confirm-text { font-size: 13px; color: #b9b0a0; line-height: 1.8; }
 .field { margin-bottom: 12px; }
 .field label {
   display: block;
@@ -514,8 +558,11 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .account-row { gap: 10px; }
   .account-info { min-width: 100%; order: -1; }
   .toolbar button { flex: 1 1 auto; }
+  .toolbar-stamp { margin-left: 0; flex-basis: 100%; text-align: right; }
   .schedule-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-split { grid-template-columns: 1fr; }
+  .stats-bars { gap: 2px; }
+  .legend-hint { display: none; }
   /* 移动端记录改为两行:时间+状态 / 内容 */
   .history-item { grid-template-columns: auto auto; row-gap: 4px; }
   .h-ok, .h-fail, .h-skip { justify-self: end; }

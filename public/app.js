@@ -8,6 +8,8 @@
 let toastTimer = null
 let platforms = []
 let accountsCache = []
+// 正在请求签到的账号 ID:轮询重绘时据此保持按钮禁用,避免重复触发
+const checkinBusy = new Set()
 
 // 平台标签配色:内置平台固定,新平台按 id 哈希分配中性色板
 const TAG_CLASS = { trae: 'tag-trae', workbuddy: 'tag-wb' }
@@ -56,6 +58,41 @@ async function api(path, options) {
   return data
 }
 
+/**
+ * 余额数值格式化:千分位 + 最多两位小数(接口可能返回小数额度)
+ * @param {number} value
+ * @returns {string}
+ */
+function formatAmount(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return '0'
+  return n.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+}
+
+/**
+ * 本地时间格式化为 MM/DD HH:mm
+ * @param {string} iso
+ * @returns {string}
+ */
+function shortTime(iso) {
+  const t = new Date(iso)
+  if (Number.isNaN(t.getTime())) return ''
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(t.getMonth() + 1)}/${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`
+}
+
+/**
+ * 生成「上次签到」说明文本,时间缺失时给出中性提示
+ * @param {{ok: boolean, already?: boolean, expired?: boolean, time: string}|null} last
+ * @returns {string}
+ */
+function lastCheckinText(last) {
+  if (!last || !last.time) return '尚未签到'
+  const time = shortTime(last.time)
+  if (!last.ok) return `上次签到 ${time} · ${last.expired ? '凭证过期' : '失败'}`
+  return `上次签到 ${time} · ${last.already ? '今日已签' : '成功'}`
+}
+
 /** 刷新账号列表 */
 async function loadAccounts() {
   const list = document.getElementById('accountList')
@@ -68,8 +105,15 @@ async function loadAccounts() {
     }
     list.innerHTML = data.map((a) => {
       const pm = platformMeta(a.platform)
-      const badge = a.lastCheckin && !a.lastCheckin.ok
-        ? `<span class="fail-badge" title="${esc(a.lastCheckin.message)}">${a.lastCheckin.expired ? '凭证过期' : '签到失败'}</span>`
+      const last = a.lastCheckin
+      const isBusy = checkinBusy.has(a.id)
+      const badge = last && !last.ok
+        ? `<span class="fail-badge" title="${esc(last.message)}">${last.expired ? '凭证过期' : '签到失败'}</span>`
+        : ''
+      const bal = a.lastBalance
+      // 仅展示已查询到余额的账号;未实现余额查询的平台不显示这一行
+      const balanceHtml = bal
+        ? `<span class="account-balance" title="更新于 ${esc(shortTime(bal.time))}">${esc(bal.label)} <b>${esc(formatAmount(bal.value))}</b>${bal.unit ? `<i>${esc(bal.unit)}</i>` : ''}</span>`
         : ''
       return `
       <div class="card account-card">
@@ -80,10 +124,13 @@ async function loadAccounts() {
               <span class="account-name">${esc(a.name)}</span>
               ${badge}
             </div>
-            <div class="account-cred">${esc(a.credentialMasked)}</div>
+            <div class="account-meta">
+              <span class="account-last${last && !last.ok ? ' is-fail' : ''}">${esc(lastCheckinText(last))}</span>
+              ${balanceHtml}
+            </div>
           </div>
           <div class="card-actions">
-            <button class="btn-ghost" onclick="checkinOne(this, '${esc(a.id)}')">立即签到</button>
+            <button class="btn-ghost" ${isBusy ? 'disabled' : ''} onclick="checkinOne(this, '${esc(a.id)}')">${isBusy ? '签到中...' : '立即签到'}</button>
             <button class="btn-ghost" onclick="openEditModal('${esc(a.id)}')">更新凭证</button>
             <button class="btn-danger" onclick="removeAccount('${esc(a.id)}')">删除</button>
           </div>
@@ -215,6 +262,11 @@ function statsHtml(s) {
 
   return `${kpis}
     <div class="stats-bars">${bars}</div>
+    <div class="stats-legend">
+      <span class="legend-item"><i class="legend-dot is-ok"></i>成功</span>
+      <span class="legend-item"><i class="legend-dot is-fail"></i>失败</span>
+      <span class="legend-hint">柱高等比于当天签到次数</span>
+    </div>
     <table class="stats-table">
       <thead><tr><th>平台</th><th>次数</th><th>成功</th><th>失败</th><th>成功率</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -244,29 +296,56 @@ function switchStatsDays(days) {
   loadStats()
 }
 
+/**
+ * 批量查询余额:仅后端实现了 fetchBalance 的平台会返回结果,
+ * 查询结果已写回账号文件,随后 loadAccounts 即可读到
+ */
+async function loadBalances() {
+  try {
+    await api('/api/balances')
+  } catch {
+    // 余额查询失败不阻塞页面,沿用账号里已保存的余额
+  }
+}
+
+/**
+ * 刷新全部数据并更新「最后更新」时间
+ * 先查余额(会落库)再拉账号列表,保证卡片拿到的是本次查询结果
+ */
 async function refresh() {
+  const stamp = document.getElementById('lastUpdated')
+  const btn = document.getElementById('btnRefresh')
+  if (stamp) stamp.textContent = '查询中...'
+  if (btn) { btn.disabled = true; btn.textContent = '刷新中...' }
   await loadPlatforms()
-  loadAccounts()
-  loadStats()
-  loadHistory()
-  loadNextRun()
-  loadSettings()
+  await loadBalances()
+  await Promise.all([loadAccounts(), loadStats(), loadHistory(), loadNextRun(), loadSettings()])
+  if (stamp) {
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    stamp.textContent = `最后更新 ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+  }
+  if (btn) { btn.disabled = false; btn.textContent = '刷新' }
 }
 
 // ---------- 签到与删除操作 ----------
 
 async function checkinOne(btn, id) {
+  if (checkinBusy.has(id)) return
+  checkinBusy.add(id)
   btn.disabled = true
   btn.textContent = '签到中...'
   try {
     const r = await api(`/api/accounts/${id}/checkin`, { method: 'POST' })
     toast(r.ok ? r.message : `签到失败:${r.message}`, !r.ok)
-    loadAccounts()
     loadStats()
     loadHistory()
   } catch (e) {
     toast(e.message, true)
   } finally {
+    // 无论成功失败都重绘一次,让轮询期间可能被替换的按钮恢复正确状态
+    checkinBusy.delete(id)
+    loadAccounts()
     btn.disabled = false
     btn.textContent = '立即签到'
   }
@@ -291,8 +370,56 @@ async function checkinAll() {
   }
 }
 
+// ---------- 确认弹层(替代原生 confirm,保持暗金风格一致) ----------
+
+let confirmResolve = null
+
+/**
+ * 打开确认弹层
+ * @param {string} text 提示文案
+ * @returns {Promise<boolean>} 用户是否确认
+ */
+function openConfirm(text) {
+  return new Promise((resolve) => {
+    confirmResolve = resolve
+    document.getElementById('confirmText').textContent = text
+    document.getElementById('confirmModal').classList.add('show')
+  })
+}
+
+/**
+ * 关闭确认弹层并回传结果
+ * @param {boolean} ok
+ */
+function closeConfirm(ok) {
+  document.getElementById('confirmModal').classList.remove('show')
+  const resolve = confirmResolve
+  confirmResolve = null
+  if (resolve) resolve(ok === true)
+}
+
+/** 关闭当前可见的最上层弹层(ESC / 点击遮罩共用) */
+function closeTopModal() {
+  if (document.getElementById('confirmModal').classList.contains('show')) {
+    return closeConfirm(false)
+  }
+  const opened = [...document.querySelectorAll('.modal-mask.show')].pop()
+  if (opened) closeModal(opened.id)
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeTopModal()
+})
+document.querySelectorAll('.modal-mask').forEach((mask) => {
+  mask.addEventListener('mousedown', (e) => {
+    if (e.target === mask) closeTopModal()
+  })
+})
+
 async function removeAccount(id) {
-  if (!confirm('确定删除该账号?')) return
+  const account = accountsCache.find((a) => a.id === id)
+  const ok = await openConfirm(`确定删除账号「${account ? account.name : id}」?删除后不再参与签到,历史记录会保留。`)
+  if (!ok) return
   try {
     await api(`/api/accounts/${id}`, { method: 'DELETE' })
     toast('已删除')

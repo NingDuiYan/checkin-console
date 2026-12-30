@@ -14,6 +14,8 @@
 - [x] **Phase 1 — 个人多平台聚合架构（方案 A）**（2026-12-15 完成）
 - [x] **Phase 1.5 — 日常运维、前端模块化与自动化测试**（2026-12-15 完成）
 - [x] **Phase 1.5.1 — 调度一致性、绑定会话治理与模块拆分**（2026-12-15 完成）
+- [x] **Phase 1.6.1 — 正确性与界面精修**（2026-12-15 完成）
+- [x] **Phase 1.6.2 — 账号余额展示**（2026-12-30 完成）
 - [ ] **Phase 1.6 — 更多平台适配器与部署体验**（规划中）
 - [ ] **Phase 2 — 多用户公网化（方案 B）**（按需启动，暂缓）
 
@@ -38,6 +40,30 @@
 
 - **Windows 常驻运行**：新增 `scripts/service/start-hidden.vbs`（隐藏窗口启动、日志重定向到 `logs/service.log`）、`install.ps1`、`uninstall.ps1` 与 `npm run service:install` / `service:uninstall`。计划任务登录后触发、不限执行时长、异常退出一分钟内最多重启 3 次；卸载只删任务，不动 `data/`。
 - **签到统计面板**：新增 `lib/stats.js`（`summarize` 纯函数 + `buildStats`）与 `GET /api/stats?days=7|30`，按日期 / 平台 / 账号统计次数、成功、失败与成功率；前端在账号列表下方新增统计卡片（成功率概览、每日趋势柱状、平台拆表），支持 7/30 天切换，随签到操作与 60 秒轮询自动刷新。统计口径只覆盖 `history.json` 实际保留的记录，不对缺失天数补算，因此不虚构成功率。
+
+### Phase 1.6.2：账号余额展示（2026-12-30）
+
+目标：账号列表直接展示各平台当前总余额，不改动签到链路与调度逻辑。
+
+- **适配器钩子**：新增可选 `fetchBalance(credential)`，返回 `{ok, label, value, unit?, expired?, message}`；未实现的平台在列表里不显示余额。
+- **Trae**：`POST /trae/api/v2/pay/ide_user_ent_usage`（body `{"require_usage":true,"req_source":1}`）→ `data.total_balance`；本机实测 200 且解析正确。签到接口的 `credits / extra_credits` 只是签到积分，不是账户总余额，两者已区分。
+- **Qoder**：PAT 换 jobToken 后 `GET /api/v2/quota/usage` → `userQuota.remaining`（带 `unit`）。
+- **ZCode**：`GET /api/v1/zcode-plan/billing/balance?app_version=4.2.0` → `data.balances[].remaining_units` 求和；本机账号无 Coding Plan，实测 200 且 `balances` 为空，按「无可用额度」提示而不是报错。
+- **WorkBuddy**：在携带 cookie 的 Playwright 上下文 `POST /billing/meter/get-user-resource-summary`（无 `/v2` 前缀）→ `data.TotalCredits`；cookie 上下文逻辑抽成 `withCookieContext`，与签到共用。
+- **MiniMax**：未找到余额接口，保持不支持（不编造字段）。
+- **链路**：新增 `lib/balance.js` 与 `GET /api/balances`，查询结果写回 `account.lastBalance` 并由 `/api/accounts` 透出；前端卡片显示「总余额 1,245.94」，悬浮显示更新时间；60 秒轮询只读本地结果，仅在手动刷新与操作后主动查询，避免频繁请求平台。
+- **测试**：新增 Trae 余额映射与 `/api/balances` 落库回归用例，`npm run check && npm test` 37 项全绿。
+
+### Phase 1.6.1：正确性与界面精修（2026-12-15）
+
+目标：修掉并发重复签到、设置误清空等正确性问题，并在不改架构的前提下打磨账号卡片、确认弹层与统计可读性。
+
+- **单账号签到并发去重**（`lib/scheduler.js`）：新增账号级 `accountInFlight`，`runOne` 对同一账号并发调用复用同一 Promise；手动单账号签到与「全部签到」同时命中同一账号时不再重复请求平台、不再重复写历史。
+- **设置局部更新不误清渠道**（`server.js`）：`POST /api/settings` 仅在提交 `channels` 时重建渠道配置，未提交 `onlyFail` 时沿用原值；只改「仅失败推送」不会再清空 Bark 地址等非 secret 字段。
+- **过期标注兜底**（`lib/accounts.js`）：历史兜底的 `lastCheckin` 补齐 `expired`，服务重启后过期账号仍显示「凭证过期」而非笼统的「签到失败」。
+- **前端签到状态不被轮询重置**（`public/app.js`）：新增 `checkinBusy` 集合，60 秒轮询重绘时保持按钮禁用与「签到中...」，避免重复触发；签到结束统一重绘。
+- **界面精修**：账号卡片副信息改为「上次签到 时间 · 结果」，凭证长度收进悬浮提示；删除改用自定义确认弹层（替代原生 `confirm`）；弹层支持 ESC 与点击遮罩关闭（扫码会话同步取消）；toast 增加 `aria-live`；统计卡片补成功/失败图例与说明，空状态在卡片内不再叠加虚线框；工具栏新增「刷新」与「最后更新 时:分:秒」；移动端微调统计间距与更新时间换行。
+- **测试**：新增「同一账号并发 `runOne` 只请求一次且只写一条历史」与「只提交 `onlyFail` 保留渠道配置」回归用例，`npm run check && npm test` 35 项全绿；隔离实例浏览器回归 4 项全部 PASS。
 
 ### Phase 1.5.1：调度一致性、绑定会话治理与模块拆分（2026-12-15）
 

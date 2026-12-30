@@ -115,6 +115,38 @@ describe('lib/adapters 与 lib/checkin', () => {
     }
   })
 
+  it('trae 余额查询走支付额度接口,支持过期与缺少字段兜底', async () => {
+    const realFetch = global.fetch
+    const jsonRes = (status, body) => ({
+      status,
+      ok: status >= 200 && status < 300,
+      json: async () => body,
+    })
+    const calls = []
+    try {
+      global.fetch = async (url, init) => {
+        calls.push({ url: String(url), body: String(init?.body || '') })
+        return jsonRes(200, { data: { total_balance: 12345 } })
+      }
+      const ok = await trae.fetchBalance({ token: 't' })
+      assert.equal(ok.ok, true)
+      assert.equal(ok.value, 12345)
+      assert.match(calls[0].url, /\/pay\/ide_user_ent_usage$/)
+      assert.match(calls[0].body, /require_usage/)
+
+      global.fetch = async () => jsonRes(401, {})
+      const expired = await trae.fetchBalance({ token: 't' })
+      assert.equal(expired.expired, true)
+
+      global.fetch = async () => jsonRes(200, { data: {} })
+      const missing = await trae.fetchBalance({ token: 't' })
+      assert.equal(missing.ok, false)
+      assert.match(missing.message, /total_balance/)
+    } finally {
+      global.fetch = realFetch
+    }
+  })
+
   it('qoder 适配器正确映射令牌失效、领取成功、已领取与无活动', async () => {
     const realFetch = global.fetch
     const jsonRes = (status, body) => ({

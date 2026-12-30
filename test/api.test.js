@@ -30,6 +30,9 @@ describe('server HTTP API 集成测试', () => {
           ? { ok: false, expired: true, message: 'mock 过期' }
           : { ok: true, already: false, message: 'mock 成功' }
       },
+      async fetchBalance() {
+        return { ok: true, label: '总积分', value: 4321 }
+      },
     })
     srv = await startServer({ port: 0, host: '127.0.0.1', enableScheduler: false })
     baseUrl = `http://127.0.0.1:${srv.port}`
@@ -185,6 +188,17 @@ describe('server HTTP API 集成测试', () => {
     const scField = got.data.channels.find((c) => c.id === 'serverchan').fields[0]
     assert.equal(scField.configured, true)
     assert.equal(store.loadSettings().notify.channels.serverchan.sendKey, 'SCTkey99999')
+
+    // 6. 只提交 onlyFail 时保留原有渠道配置,不能把已保存的 secret 清空
+    const partial = await reqJson('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ onlyFail: false }),
+    })
+    assert.equal(partial.status, 200)
+    const kept = store.loadSettings().notify
+    assert.equal(kept.onlyFail, false)
+    assert.equal(kept.channels.serverchan.sendKey, 'SCTkey99999')
   })
 
   it('本机同源校验:拦截跨站 Origin 写请求(403),放行同源请求(200)', async () => {
@@ -231,6 +245,25 @@ describe('server HTTP API 集成测试', () => {
     assert.equal(after.data.length, before.data.length + 1)
     assert.equal(after.data[0].accountId, add.data.id)
     assert.equal(store.getAccount(add.data.id).lastCheckin.ok, true)
+  })
+
+  it('余额接口查询成功并落库,账号列表带 lastBalance', async () => {
+    const add = await reqJson('/api/accounts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ platform: '_api_mock', name: '余额号', credential: { key: 'balance-acc' } }),
+    })
+    assert.equal(add.status, 200)
+
+    const res = await reqJson('/api/balances')
+    assert.equal(res.status, 200)
+    assert.equal(res.data[add.data.id].ok, true)
+
+    const list = await reqJson('/api/accounts')
+    const item = list.data.find((a) => a.id === add.data.id)
+    assert.equal(item.lastBalance.label, '总积分')
+    assert.equal(item.lastBalance.value, 4321)
+    assert.ok(item.lastBalance.time)
   })
 
   it('取消不存在的绑定会话返回 404', async () => {

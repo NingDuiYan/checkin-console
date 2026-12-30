@@ -70,7 +70,7 @@ function renderSettings(data) {
     </div>`).join('')
 }
 
-async function saveSettings() {
+async function saveSettings(btn) {
   const channels = {}
   for (const ch of notifySettings.channels || []) {
     const entry = {}
@@ -80,6 +80,7 @@ async function saveSettings() {
     }
     channels[ch.id] = entry
   }
+  if (btn) { btn.disabled = true; btn.textContent = '保存中...' }
   try {
     await api('/api/settings', {
       method: 'POST',
@@ -90,6 +91,8 @@ async function saveSettings() {
     loadSettings()
   } catch (e) {
     toast(`保存失败:${e.message}`, true)
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '保存通知设置' }
   }
 }
 

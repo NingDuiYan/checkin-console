@@ -192,6 +192,26 @@ describe('lib/scheduler', () => {
     assert.equal(history[0].message, '已签到')
   })
 
+  it('runOne 同一账号并发调用只请求平台一次且只写一条历史', async () => {
+    let calls = 0
+    adapters.register({
+      id: '_dedupe_mock',
+      name: 'DedupeMock',
+      credentialSchema: [],
+      async checkin() {
+        calls += 1
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return { ok: true, already: false, message: 'ok' }
+      },
+    })
+    const acc = store.addAccount({ platform: '_dedupe_mock', name: '并发号', credential: {} })
+
+    const [first, second] = await Promise.all([scheduler.runOne(acc), scheduler.runOne(acc)])
+    assert.equal(calls, 1, '并发签到应复用同一任务,不能重复请求平台')
+    assert.equal(first, second, '并发调用应返回同一结果对象')
+    assert.equal(store.loadHistory(10).length, 1, '只应写入一条历史')
+  })
+
   it('runAllAccounts 等待进行中的任务并补齐剩余账号,结果覆盖全部账号', async () => {
     let release
     const gate = new Promise((resolve) => { release = resolve })

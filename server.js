@@ -21,6 +21,7 @@ const adapters = require('./lib/adapters')
 const notify = require('./lib/notify')
 const accounts = require('./lib/accounts')
 const stats = require('./lib/stats')
+const balance = require('./lib/balance')
 const { runBindSession, MAX_BIND_SESSIONS } = require('./lib/bind/workbuddy')
 const { closeSharedBrowser } = require('./lib/browser')
 
@@ -153,8 +154,14 @@ function createApp() {
       createdAt: a.createdAt,
       updatedAt: a.updatedAt || null,
       lastCheckin: a.lastCheckin || fallback.get(a.id) || null,
+      lastBalance: a.lastBalance || null,
     })))
   })
+
+  /** 查询各账号积分余额(仅实现了 fetchBalance 的平台会返回,其余平台前端不展示) */
+  app.get('/api/balances', wrap(async (req, res) => {
+    res.json(await balance.queryBalances())
+  }))
 
   /** 平台列表(前端据此自动渲染「添加账号」与「更新凭证」表单) */
   app.get('/api/platforms', (req, res) => {
@@ -370,19 +377,23 @@ function createApp() {
       const curNotify = cur.notify || {}
       const nextNotify = {
         ...curNotify,
-        onlyFail: body.onlyFail === true,
-        channels: {},
+        // 未提交 onlyFail 时沿用原值,避免「只改渠道」顺手把仅失败推送关掉
+        onlyFail: body.onlyFail === undefined ? curNotify.onlyFail === true : body.onlyFail === true,
       }
-      const incoming = body.channels || {}
-      for (const def of notify.channelDefs()) {
-        const old = curNotify.channels?.[def.id] || {}
-        const incomingCh = incoming[def.id] || {}
-        const merged = {}
-        for (const f of def.fields) {
-          const v = String(incomingCh[f.key] ?? '').trim()
-          merged[f.key] = (f.secret && v === '') ? (old[f.key] || '') : v
+      // 未提交 channels 时保留原有渠道配置,避免只改 onlyFail 把 Bark 地址等非 secret 字段清空
+      if (body.channels !== undefined && body.channels !== null) {
+        const incoming = body.channels || {}
+        nextNotify.channels = {}
+        for (const def of notify.channelDefs()) {
+          const old = curNotify.channels?.[def.id] || {}
+          const incomingCh = incoming[def.id] || {}
+          const merged = {}
+          for (const f of def.fields) {
+            const v = String(incomingCh[f.key] ?? '').trim()
+            merged[f.key] = (f.secret && v === '') ? (old[f.key] || '') : v
+          }
+          nextNotify.channels[def.id] = merged
         }
-        nextNotify.channels[def.id] = merged
       }
       next.notify = nextNotify
     }

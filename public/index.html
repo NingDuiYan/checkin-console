@@ -20,6 +20,8 @@
   <div class="toolbar">
     <button class="btn-primary" id="btnCheckinAll" onclick="checkinAll()">全部签到</button>
     <button class="btn-ghost" onclick="openAddModal()">添加账号</button>
+    <button class="btn-ghost" id="btnRefresh" onclick="refresh()">刷新</button>
+    <span class="toolbar-stamp" id="lastUpdated"></span>
   </div>
 
   <div class="section-title">
@@ -89,7 +91,7 @@
       <div class="hint" style="margin:8px 0 14px">secret 字段保存后不回显,留空保持不变;修改后先保存再测试。</div>
       <div class="modal-actions">
         <button class="btn-ghost" onclick="testNotify()">发送测试</button>
-        <button class="btn-primary" onclick="saveSettings()">保存通知设置</button>
+        <button class="btn-primary" onclick="saveSettings(this)">保存通知设置</button>
       </div>
     </div>
   </div>
@@ -141,7 +143,19 @@
   </div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<!-- 删除确认弹层:替代原生 confirm,保持主题一致 -->
+<div class="modal-mask" id="confirmModal">
+  <div class="modal modal-sm">
+    <h2>删除账号</h2>
+    <p class="confirm-text" id="confirmText"></p>
+    <div class="modal-actions">
+      <button class="btn-ghost" onclick="closeConfirm(false)">取消</button>
+      <button class="btn-danger-solid" onclick="closeConfirm(true)">确认删除</button>
+    </div>
+  </div>
+</div>
 <script src="/bind.js"></script>
 <script src="/settings.js"></script>
 <script src="/app.js"></script>
