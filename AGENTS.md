@@ -37,7 +37,7 @@ auto-checkin-server/
 │   ├── balance.js              # 积分余额批量查询(10 分钟缓存 + 并发上限 3 + force 刷新,账号列表展示)
 │   ├── scheduler.js            # 每分钟轮询调度（网页可配置时刻/开关/重试、按账号精准重试、并发控制、防重入、触发推送）
 │   ├── notify.js               # 签到结果推送（Server酱 / Bark / Telegram，支持仅失败推送与测试通知）
-│   ├── stats.js                # 签到统计（近 7/30 天成功率、每日趋势、按平台/账号拆分，已签到单独计数）
+│   └── stats.js                # 签到统计(近 7/30 天成功率、每日趋势、按平台/账号拆分);仅保留接口,前端已不展示
 ├── scripts/
 │   ├── decrypt-token.js        # 本机 Trae 桌面端 storage.json 解密提取 token 与 deviceId
 │   └── service/                # Windows 计划任务常驻（登录自启、隐藏窗口、崩溃自动重启）
@@ -45,17 +45,18 @@ auto-checkin-server/
 │       ├── install.ps1         # 注册计划任务（可指定端口）
 │       └── uninstall.ps1       # 卸载计划任务
 ├── public/
-│   ├── index.html              # 单页 HTML 结构（账号列表、历史记录、调度与通知设置、添加/编辑账号弹层）
+│   ├── index.html              # 单页 HTML 结构（账号列表、调度与通知设置、添加/编辑/改名/删除确认弹层）
 │   ├── app.css                 # 暗金主题样式表
-│   ├── app.js                  # 公共工具、账号列表、历史与手动签到（含 60 秒可见性轮询）
-│   ├── bind.js                 # 添加/更新账号弹层与扫码绑定流程（含取消绑定）
+│   ├── app.js                  # 公共工具、账号列表、改名弹层与手动签到（含 60 秒可见性轮询）
+│   ├── bind.js                 # 添加/更新账号弹层、openModal/closeModal 焦点管理与扫码绑定流程（含取消绑定）
 │   └── settings.js             # 定时调度与通知推送设置
 ├── test/
-│   ├── store.test.js           # 存储层单元测试（CRUD、updateAccount、坏文件兜底、200 条裁剪、原子写入）
-│   ├── adapters.test.js        # 适配器注册表、doCheckin 分发/异常兜底与各平台响应映射测试
+│   ├── store.test.js           # 存储层单元测试（CRUD、updateAccount、坏文件兜底、1000 条裁剪、凭证加密与迁移）
+│   ├── adapters.test.js        # 适配器注册表、doCheckin 分发/失败原因归一化与各平台响应、余额映射测试
 │   ├── scheduler.test.js       # 调度策略、参数校验、暂停开关、精准重试、getNextRun 与任务合并测试
 │   ├── stats.test.js           # 统计口径(已签到与新签成功拆分、窗口裁剪、成功率)测试
 │   ├── lock.test.js            # 单实例锁(存活进程拒绝、残留锁接管、释放删除)测试
+│   ├── local.test.js           # 本机登录态读取(ZCode 明文/enc:v1 解密、MiniMax 记录挑选与过期兜底)测试
 │   └── api.test.js             # 随机端口 + 隔离 DATA_DIR 的 HTTP API 集成测试（含 CSRF 校验与单账号签到）
 └── data/                       # 运行时数据（已 .gitignore，严禁提交或外传）
     ├── accounts.json           # 账号列表与凭证(凭证字段为 enc:v1 密文)、lastCheckin、lastBalance、updatedAt
@@ -88,9 +89,12 @@ auto-checkin-server/
 - **历史上限**：`store.HISTORY_LIMIT = 1000`，`lib/stats.js` 必须引用该常量而不是再写一个数字，否则 30 天统计会与裁剪口径不一致。
 
 ### 3.3 前后端协作约定
-- 后端新增平台适配器后，前端通过 `GET /api/platforms` 动态获取平台列表与 `credentialSchema`，自动渲染添加账号表单、更新凭证表单、标签名及历史记录名称，通常无需改动前端文件。
+- 后端新增平台适配器后，前端通过 `GET /api/platforms` 动态获取平台列表与 `credentialSchema`，自动渲染添加账号表单、更新凭证表单与账号卡片标签，通常无需改动前端文件。
 - 平台标签配色由 `public/app.js` 的 `tagClassFor()` 分配：内置平台固定 `tag-trae` / `tag-wb`，新平台按 id 哈希落到 `tag-neutral-1~3`，新增平台无需改前端样式。
 - 前端脚本按 `bind.js` → `settings.js` → `app.js` 顺序加载，共享全局函数与状态；`app.js` 最后执行 `refresh()` 初始化。
+- **页面范围**：页面只保留「账号列表 + 系统设置」两块；签到统计与签到记录板块已从页面移除，`GET /api/stats`、`GET /api/history` 仅作为只读接口保留（`history.json` 仍用于失败/过期标注兜底），改动前端时不要假设这两个板块存在。
+- **改名与改凭证分开**：账号名旁的行内「编辑」按钮只提交 `PUT /api/accounts/:id { name }`，不带 `credential` 就不会覆盖凭证；更新凭证仍走「更新凭证」弹层（`openEditModal`）。
+- **弹层可访问性**：统一用 `bind.js` 的 `openModal(id)` / `closeModal(id)` 开关弹层——打开自动聚焦首个可交互元素、Tab 焦点在弹层内循环、关闭还原焦点；ESC 与点击遮罩由 `app.js` 的 `closeTopModal()` 统一处理。
 - 凭证脱敏只暴露长度（`<已隐藏,共 N 字符>`），不得在列表接口返回任何凭证前缀。
 - `server.js` 导出 `{ createApp, startServer }` 且仅在 `require.main === module` 时自动监听，方便测试以 `startServer({ port: 0, enableScheduler: false })` 启动隔离实例。
 
@@ -123,8 +127,8 @@ auto-checkin-server/
 | POST | `/api/bind/workbuddy/cancel/:sessionId` | 取消进行中的扫码绑定并关闭浏览器上下文 |
 | POST | `/api/checkin/all` | 手动触发全部账号签到（自动任务进行中会等待并补签剩余账号，返回覆盖全部账号的结果） |
 | GET | `/api/checkin/progress` | 批量签到进度 `{ running, total, done, startedAt, items }`（前端「全部签到」期间轮询） |
-| GET | `/api/history` | 最近 50 条签到历史 |
-| GET | `/api/stats?days=7\|30` | 签到统计（成功率、每日趋势、按平台/账号拆分；只统计历史中实际存在的记录，非法 `days` 回退 7 天） |
+| GET | `/api/history` | 最近 50 条签到历史（只读接口，前端已不展示） |
+| GET | `/api/stats?days=7\|30` | 签到统计（成功率、每日趋势、按平台/账号拆分；只读接口，前端已不展示，非法 `days` 回退 7 天） |
 | GET | `/api/settings` | 读取通知与调度设置（`secret` 字段仅返回 `configured: boolean`，不回显明文） |
 | POST | `/api/settings` | 保存通知和/或调度设置（支持独立更新；通知 `secret` 留空保持原值；调度参数严格校验） |
 | POST | `/api/notify/test` | 使用已保存配置发送测试通知 |
@@ -230,8 +234,9 @@ npm run service:uninstall
 
 ### 常驻运行（Windows 计划任务）
 - `npm run service:install` 注册计划任务 `AutoCheckinServer`：登录后由 `wscript.exe` 隐藏启动 `node server.js`，输出追加到 `logs/service.log`（已在 `.gitignore` 中忽略）。
+- `start-hidden.vbs` 启动前按 5MB 轮转日志：`service.log` 超限则改名为 `service.log.1`（旧的 `.1` 会被覆盖），长期运行不会撑爆磁盘。
 - 任务设置为不限执行时长、异常退出一分钟内最多重启 3 次；改端口用 `powershell -ExecutionPolicy Bypass -File scripts/service/install.ps1 -Port 3999`。
-- 卸载只删除计划任务，不动 `data/` 与 `logs/`；若服务仍在运行需手动结束对应 node 进程。
+- 卸载只删除计划任务，不动 `data/` 与 `logs/`；若服务仍在运行需手动结束对应 node 进程。重复启动会被 `lib/lock.js` 的实例锁拦截并提示已有服务在运行。
 
 ### 验证注意事项
 - **禁止直接对默认 `data/` 目录执行写操作测试或启动测试服务**：服务启动后会自动运行 `scheduler.start()` 补签，可能触发真实账号签到或污染 `state.json`/`history.json`。

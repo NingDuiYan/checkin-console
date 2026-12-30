@@ -1,16 +1,17 @@
 # Aggregated AI Check-in
 
-个人多平台 AI 编辑器「每日签到领额度」聚合服务：本地运行、单页 Web 管理，一个页面管住所有账号的自动签到、历史与余额。
+个人多平台 AI 编辑器「每日签到领额度」聚合服务：本地运行、单页 Web 管理，一个页面管住所有账号的自动签到与余额。
 
 ## 功能
 
 - **自动签到**：每天按网页配置的时刻执行，修改后实时生效；服务启动后会补签当天，错过时刻或电脑休眠恢复后也能补上。
 - **精准重试**：按账号自身签到状态判断是否仍需补签，只重试失败账号；Qoder 这类按「10:00 换轮」的平台按轮次起点判断，不套自然日。
-- **账号余额**：账号列表直接展示当前总余额（Trae / Qoder / ZCode / WorkBuddy），悬浮可看更新时间。
-- **账号管理**：凭证原地更新（改备注、换 token、重新扫码），支持从本机客户端一键读取登录态。
-- **记录与统计**：最近 200 条签到历史、近 7 / 30 天成功率与每日趋势、按平台拆分。
-- **结果推送**：Server酱 / Bark / Telegram，可选仅失败时推送。
-- **常驻运行**：Windows 计划任务登录自启、隐藏窗口、异常自动重启。
+- **批量进度**：手动「全部签到」期间按钮实时显示「签到中 3/8」，不必盯着一个转圈等结果。
+- **账号余额**：账号列表直接展示当前总余额（Trae / Qoder / ZCode / WorkBuddy），悬浮可看更新时间；结果缓存 10 分钟，只有点「刷新」才真正请求平台。
+- **账号管理**：行内「编辑」按钮单独改备注名；「更新凭证」原地换 token、重新扫码；支持从本机客户端一键读取登录态。
+- **失败指引**：签到失败会区分「凭证过期 / 网络异常 / 平台风控 / 需客户端操作」，并直接给出下一步该做什么。
+- **结果推送**：Server酱 / Bark / Telegram，可选仅失败时推送，汇总消息末尾附各账号当前余额。
+- **常驻运行**：Windows 计划任务登录自启、隐藏窗口、异常自动重启，日志超 5MB 自动轮转。
 
 ## 支持平台
 
@@ -44,15 +45,18 @@ npm start
 | `PORT` | `3000` | 监听端口 |
 | `HOST` | `127.0.0.1` | 监听地址（不建议改为 0.0.0.0） |
 | `DATA_DIR` | `./data` | 数据目录，测试与调试时建议指向临时目录 |
+| `CHECKIN_KEYSTORE_DIR` | `%APPDATA%\auto-checkin-server` | 凭证加密钥匙串目录（设置 `DATA_DIR` 时默认跟随该目录） |
 
 签到时刻、重试间隔、单日最大次数、通知渠道均在网页「系统设置」中修改，保存后立即生效，无需重启。
 
 运行时数据全部位于 `data/`（已加入 `.gitignore`）：
 
-- `accounts.json`：账号与凭证、最近签到结果、最近余额
-- `history.json`：最近 200 条签到历史
+- `accounts.json`：账号与凭证（凭证字段为 AES-256-GCM 密文）、最近签到结果、最近余额
+- `history.json`：最近 1000 条签到历史（供接口与失败标注兜底，页面不再展示）
 - `state.json`：调度状态
 - `settings.json`：调度参数与通知配置
+
+> 凭证密钥单独存放在 `%APPDATA%\auto-checkin-server\keystore.json`，不在 `data/` 里。**钥匙串丢失后旧凭证不可恢复**，迁移机器或重装前请一并备份钥匙串与 `data/accounts.json`；旧版明文账号可正常读取，下次保存时自动迁移为密文。
 
 ## 常用命令
 
@@ -79,11 +83,14 @@ server.js              # Express 应用工厂与 API 路由
 lib/
   adapters/            # 平台适配器（签到 + 余额），新增平台只需加一个文件
   local/               # 从本机客户端读取登录态
-  scheduler.js         # 每分钟轮询调度、精准重试、并发控制
-  balance.js           # 余额批量查询
-  store.js             # data/ 下 JSON 原子读写
+  scheduler.js         # 每分钟轮询调度、精准重试、并发控制、批量进度
+  balance.js           # 余额批量查询（10 分钟缓存 + 并发上限）
+  store.js             # data/ 下 JSON 原子读写与凭证加解密
+  crypto.js            # 凭证 AES-256-GCM 加解密与钥匙串
+  lock.js              # 单实例锁（同一数据目录只允许一个进程）
+  checkin.js           # 签到分发与失败原因归一化
   notify.js            # 通知推送
-  stats.js             # 签到统计
+  stats.js             # 签到统计（仅保留接口，页面不再展示）
 public/                # 零构建前端（index.html + app.css + 3 个 js）
 test/                  # node:test 自动化测试
 data/                  # 运行时数据（禁止提交或外传）
@@ -94,14 +101,16 @@ data/                  # 运行时数据（禁止提交或外传）
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/status` | 调度状态与下次执行时间 |
+| GET | `/api/health` | 健康检查（版本、运行时长、调度开关） |
 | GET | `/api/platforms` | 平台列表与凭证字段 schema |
 | GET/POST | `/api/accounts` | 账号列表 / 添加账号 |
-| PUT/DELETE | `/api/accounts/:id` | 更新账号 / 删除账号 |
+| PUT/DELETE | `/api/accounts/:id` | 改名或更新凭证 / 删除账号 |
 | POST | `/api/accounts/:id/checkin` | 单账号签到 |
 | POST | `/api/checkin/all` | 全部账号签到 |
-| GET | `/api/balances` | 查询各账号余额 |
-| GET | `/api/history` | 最近 50 条签到历史 |
-| GET | `/api/stats?days=7\|30` | 签到统计 |
+| GET | `/api/checkin/progress` | 批量签到进度 |
+| GET | `/api/balances` | 查询各账号余额（`?force=1` 跳过缓存） |
+| GET | `/api/history` | 最近 50 条签到历史（只读接口，页面不再展示） |
+| GET | `/api/stats?days=7\|30` | 签到统计（只读接口，页面不再展示） |
 | GET/POST | `/api/settings` | 读取 / 保存调度与通知设置 |
 | POST | `/api/notify/test` | 发送测试通知 |
 | POST | `/api/bind/workbuddy/start` | 发起 WorkBuddy 扫码绑定 |
@@ -111,7 +120,8 @@ data/                  # 运行时数据（禁止提交或外传）
 ## 安全与隐私
 
 - 服务默认只监听 `127.0.0.1`，所有写请求校验 `Origin` 必须与本机同源（防 localhost CSRF）。
-- 凭证以明文存放在 `data/`，仅适用于本机个人可信环境；如需公网部署，必须先做鉴权与凭证加密。
+- 账号凭证以 AES-256-GCM 密文写入 `data/accounts.json`，密钥单独存放在用户目录的 `keystore.json`；通知渠道密钥（SENDKEY / DEVICE KEY / BOT TOKEN）目前仍是明文，整体仅适用于本机个人可信环境。
+- 同一 `DATA_DIR` 只允许一个服务实例，重复启动会被实例锁直接拒绝，避免两个进程各自补签、重复写数据。
 - **禁止提交、上传、截图或外发 `data/`、`logs/`、`.env*`、`.trae/` 下的任何内容**；远程仓库请保持 Private，误提交需立即轮换凭证并清理历史，详见 [AGENTS.md](./AGENTS.md) 6.1 / 6.2。
 - 平台内部接口随时可能改版，失效时优先修改对应适配器文件。
 

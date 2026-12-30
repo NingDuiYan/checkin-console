@@ -1,7 +1,7 @@
 # 项目进度与维护记录（PROGRESS.md）
 
 最后更新：2026-12-30  
-当前阶段：**Phase 1.6.3 完成**（性能、可观测性与安全加固）  
+当前阶段：**Phase 1.6.4 完成**（界面精简与账号改名入口）  
 开发与协作规范见：[AGENTS.md](./AGENTS.md)
 
 ---
@@ -17,6 +17,7 @@
 - [x] **Phase 1.6.1 — 正确性与界面精修**（2026-12-15 完成）
 - [x] **Phase 1.6.2 — 账号余额展示**（2026-12-30 完成）
 - [x] **Phase 1.6.3 — 性能、可观测性与安全加固**（2026-12-30 完成）
+- [x] **Phase 1.6.4 — 界面精简与账号改名入口**（2026-12-30 完成）
 - [ ] **Phase 1.6 — 更多平台适配器与部署体验**（规划中）
 - [ ] **Phase 2 — 多用户公网化（方案 B）**（按需启动，暂缓）
 
@@ -72,6 +73,15 @@
 - **凭证静态加密**（`lib/crypto.js` + `lib/store.js`）：`accounts.json` 的凭证字段以 AES-256-GCM 密文保存（`enc:v1:iv:tag:data`），密钥独立存放于 `%APPDATA%\auto-checkin-server\keystore.json`（设置 `DATA_DIR` 时落在该目录内，测试不污染真实用户目录）；旧明文凭证仍可读取，下次写入自动迁移；钥匙串不可用或解密失败时退化为原文并告警，绝不丢数据。**回退方式**：删除 `keystore.json` 前先备份 `data/accounts.json`，之后重新填写凭证即可。
 - **前端可访问性与可用性**：弹层加 `role="dialog" aria-modal="true"` + 标题关联，打开自动聚焦首个输入、Tab 焦点在弹层内循环、关闭还原焦点；错误 toast 用 `role="alert"`；`esc()` 改为查表替换（不再每次创建 DOM）；移动端账号卡片三个按钮平分一行不再挤成两行。
 - **测试**：`npm run check && npm test` 45 项全绿（新增余额 mock、失败原因、实例锁、统计口径、凭证加密迁移用例）。
+
+### Phase 1.6.4：界面精简与账号改名入口（2026-12-30）
+
+目标：页面聚焦「账号列表 + 系统设置」，并补上单独改备注名的入口。
+
+- **移除两个板块**（`public/index.html` / `public/app.js`）：删除「签到统计」与「签到记录 · 最近 50 条」，同时移除 `statsHtml` / `loadStats` / `switchStatsDays` / `loadHistory` 及 `refresh()`、单账号签到、60 秒轮询里的调用；轮询现在只刷新账号列表与下次执行时间。
+- **后端接口保留**：`GET /api/stats`、`GET /api/history`、`lib/stats.js` 与 `history.json` 写入均未改动——`history` 仍用于服务重启后的失败/过期标注兜底，签到与调度链路零影响。
+- **账号改名入口**（`public/index.html` / `public/app.js` / `public/app.css`）：账号名旁新增行内「编辑」按钮与 `#renameModal` 弹层，只提交 `PUT /api/accounts/:id { name }`，不带 `credential` 因此不会覆盖凭证；名称未变时直接关闭不写盘，输入框支持回车提交，弹层沿用 `openModal/closeModal` 的焦点管理。改名放在名称旁而不是右侧操作区，避免移动端把四个按钮挤成两行。
+- **验证**：`npm run check && npm test` 46 项全绿；文档同步更新 AGENTS.md / README.md / PROGRESS.md。
 
 ### Phase 1.6.1：正确性与界面精修（2026-12-15）
 
@@ -156,14 +166,15 @@
 ## 4. 后续待办规划（Backlog）
 
 ### P1（推荐下一步）
-- [ ] **初始化 Git 仓库与版本基线**：确认 `.gitignore` 生效后建立初始提交。
+- [x] **初始化 Git 仓库与版本基线**：已建立仓库并推送远程（保持 Private），`.gitignore` 覆盖 `data/`、`logs/`、`.env*`、`.trae/`、`keystore.json` 与 `.instance.lock`。
 - [ ] **真实签到冒烟验证**：用 ZCode / MiniMax 本机读取各添加一个账号并手动签到一次，确认横幅投放、签到表解析与过期提示符合预期。
 
 ### P2（能力扩展）
 - [ ] **多渠道通知扩展**：按需增加飞书 / 钉钉 / 企业微信 Webhook、Webhook 自定义模板。
-- [x] **签到统计面板**：按账号/平台统计近 7/30 天签到成功率与每日趋势（历史未记录积分数值，故不做积分变化曲线）。
+- [x] **签到统计面板**：按账号/平台统计近 7/30 天签到成功率与每日趋势（历史未记录积分数值，故不做积分变化曲线）。*Phase 1.6.4 起前端不再展示，`GET /api/stats` 与 `lib/stats.js` 保留为只读接口。*
 - [ ] **账号独立计划**：支持单个账号自定义签到时间或临时禁用（不参与批量自动签到）。
 - [ ] **通知密钥加密**：`settings.json` 中的 SENDKEY / deviceKey / botToken 复用 `lib/crypto.js` 加密。
+- [ ] **清理无引用的统计/记录样式**：`public/app.css` 中 `.stats-*` 与 `.history-item` 等规则已无引用，可按需删除。
 
 ### P3（部署与远期可选）
 - [x] **本机常驻运行方案（Windows 计划任务）**：登录自启、隐藏窗口、崩溃自动重启，日志落 `logs/service.log`；PM2 / Docker 方案暂不需要。
