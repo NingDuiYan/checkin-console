@@ -181,6 +181,8 @@ function createApp() {
     const maskedById = missingMasked
       ? new Map(store.loadAccounts().map((a) => [a.id, accounts.maskCredential(a)]))
       : null
+    // 今日是否已签以调度器口径为准(dayStart 平台按本轮起点判断,不套自然日)
+    const today = scheduler.localDateKey()
     res.json(list.map((a) => ({
       id: a.id,
       platform: a.platform,
@@ -190,6 +192,10 @@ function createApp() {
       updatedAt: a.updatedAt || null,
       lastCheckin: a.lastCheckin || fallback.get(a.id) || null,
       lastBalance: a.lastBalance || null,
+      checkedToday: !scheduler.needsCheckinToday({
+        platform: a.platform,
+        lastCheckin: a.lastCheckin || fallback.get(a.id) || null,
+      }, today),
     })))
   })
 

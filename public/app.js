@@ -135,6 +135,42 @@ function lastCheckinText(last) {
   return `上次签到 ${time} · ${last.already ? '今日已签' : '成功'}`
 }
 
+/**
+ * 判断 lastCheckin 是否发生在本地自然日的今天
+ * 仅在服务端未返回 checkedToday(前端已更新、服务进程还没重启)时兜底使用
+ * @param {{ok?: boolean, time?: string}|null} last
+ * @returns {boolean}
+ */
+function isTodayLocal(last) {
+  if (!last || last.ok !== true || !last.time) return false
+  const t = new Date(last.time)
+  if (Number.isNaN(t.getTime())) return false
+  const now = new Date()
+  return t.getFullYear() === now.getFullYear()
+    && t.getMonth() === now.getMonth()
+    && t.getDate() === now.getDate()
+}
+
+/**
+ * 今日签到状态标签:成功(绿) / 未签(灰) / 失败(红)
+ * checkedToday 由后端按调度口径计算(含 Qoder 这类按轮次换天的平台),
+ * 因此「上次成功」不在本轮时仍会显示未签到,与自动补签的判断保持一致
+ * @param {{lastCheckin?: object|null, checkedToday?: boolean}} account
+ * @returns {string}
+ */
+function statusBadge(account) {
+  const last = account.lastCheckin
+  if (last && last.ok === false) {
+    const tip = `${last.message || '签到失败'}${reasonHint(last.reason)}`
+    return `<span class="status-badge is-fail" title="${esc(tip)}">签到失败</span>`
+  }
+  const checked = account.checkedToday === undefined ? isTodayLocal(last) : account.checkedToday === true
+  if (last && last.ok === true && checked) {
+    return `<span class="status-badge is-ok" title="今天已完成签到">今日已签到</span>`
+  }
+  return '<span class="status-badge is-pending" title="今天还没有签成">今日未签到</span>'
+}
+
 /** 刷新账号列表 */
 async function loadAccounts() {
   const list = document.getElementById('accountList')
@@ -153,9 +189,7 @@ async function loadAccounts() {
       const pm = platformMeta(a.platform)
       const last = a.lastCheckin
       const isBusy = checkinBusy.has(a.id)
-      const badge = last && !last.ok
-        ? `<span class="fail-badge" title="${esc(last.message)}">${esc(failLabel(last))}</span>`
-        : ''
+      const badge = statusBadge(a)
       const bal = a.lastBalance
       // 仅展示已查询到余额的账号;未实现余额查询的平台不显示这一行
       const balanceHtml = bal

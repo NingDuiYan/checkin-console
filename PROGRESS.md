@@ -146,7 +146,8 @@
 - **移除两个板块**（`public/index.html` / `public/app.js`）：删除「签到统计」与「签到记录 · 最近 50 条」，同时移除 `statsHtml` / `loadStats` / `switchStatsDays` / `loadHistory` 及 `refresh()`、单账号签到、60 秒轮询里的调用；轮询现在只刷新账号列表与下次执行时间。
 - **后端接口保留**：`GET /api/stats`、`GET /api/history`、`lib/stats.js` 与 `history.json` 写入均未改动——`history` 仍用于服务重启后的失败/过期标注兜底，签到与调度链路零影响。
 - **账号改名入口**（`public/index.html` / `public/app.js` / `public/app.css`）：账号名旁新增行内「编辑」按钮与 `#renameModal` 弹层，只提交 `PUT /api/accounts/:id { name }`，不带 `credential` 因此不会覆盖凭证；名称未变时直接关闭不写盘，输入框支持回车提交，弹层沿用 `openModal/closeModal` 的焦点管理。改名放在名称旁而不是右侧操作区，避免移动端把四个按钮挤成两行。
-- **验证**：`npm run check && npm test` 46 项全绿；文档同步更新 AGENTS.md / README.md / PROGRESS.md。
+- **签到状态标签**：账号名旁新增「今日已签到 / 今日未签到 / 签到失败」标签（绿 / 灰 / 红），失败态的悬浮提示带具体原因与下一步指引；`GET /api/accounts` 新增 `checkedToday`，服务端复用 `scheduler.needsCheckinToday` 判断，Qoder 这类按轮次换天的平台不会被自然日误判。原来的 `fail-badge` 被 `.status-badge` 三态样式取代。
+- **验证**：`npm run check && npm test` 91 项全绿（`api.test.js` 增加未签到 `checkedToday: false`、签到后 `checkedToday: true` 断言）；文档同步更新 AGENTS.md / README.md / PROGRESS.md。
 
 ### Phase 1.6.5：仓库迁移与隐私清理（2026-12-30）
 

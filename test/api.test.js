@@ -285,6 +285,8 @@ describe('server HTTP API 集成测试', () => {
     const item = list.data.find((a) => a.id === add.data.id)
     assert.ok(!item.credentialMasked.includes('abcdefgh'), '不应暴露凭证前缀')
     assert.match(item.credentialMasked, /已隐藏/)
+    // 未签到的账号列表要明确告诉前端「今天还没签」
+    assert.equal(item.checkedToday, false)
 
     const before = await reqJson('/api/history')
     const res = await reqJson(`/api/accounts/${add.data.id}/checkin`, { method: 'POST' })
@@ -295,6 +297,11 @@ describe('server HTTP API 集成测试', () => {
     assert.equal(after.data.length, before.data.length + 1)
     assert.equal(after.data[0].accountId, add.data.id)
     assert.equal(store.getAccount(add.data.id).lastCheckin.ok, true)
+
+    // 签到成功后账号列表标记为「今日已签」,前端据此显示状态标签
+    const afterList = await reqJson('/api/accounts')
+    const afterItem = afterList.data.find((a) => a.id === add.data.id)
+    assert.equal(afterItem.checkedToday, true)
   })
 
   it('余额接口查询成功并落库,账号列表带 lastBalance', async () => {

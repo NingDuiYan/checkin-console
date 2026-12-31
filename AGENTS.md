@@ -118,6 +118,7 @@ auto-checkin-server/
 - 前端脚本按 `bind.js` → `settings.js` → `app.js` 顺序加载，共享全局函数与状态；`app.js` 最后执行 `refresh()` 初始化。
 - **页面范围**：页面只保留「账号列表 + 系统设置」两块；签到统计与签到记录板块已从页面移除，`GET /api/stats`、`GET /api/history` 仅作为只读接口保留（`history.json` 仍用于失败/过期标注兜底），改动前端时不要假设这两个板块存在。
 - **改名与改凭证分开**：账号名旁的行内「编辑」按钮只提交 `PUT /api/accounts/:id { name }`，不带 `credential` 就不会覆盖凭证；更新凭证仍走「更新凭证」弹层（`openEditModal`）。
+- **今日状态一致**：账号卡片的「今日已签到 / 今日未签到 / 签到失败」标签，签成与否直接用 `/api/accounts` 返回的 `checkedToday`（服务端复用 `scheduler.needsCheckinToday`，Qoder 这类按轮次换天的平台不会被当成自然日误判）；只有该字段缺失时（前端已更新、服务进程尚未重启）前端才用 `lastCheckin.time` 按自然日兜底，`server.js` 改动必须重启进程才生效。
 - **弹层可访问性**：统一用 `bind.js` 的 `openModal(id)` / `closeModal(id)` 开关弹层——打开自动聚焦首个可交互元素、Tab 焦点在弹层内循环、关闭还原焦点；ESC 与点击遮罩由 `app.js` 的 `closeTopModal()` 统一处理。
 - 凭证脱敏只暴露长度（`<已隐藏,共 N 字符>`），不得在列表接口返回任何凭证前缀。
 - 前端刷新约定：`refresh(force)` 默认复用后端余额缓存（仅工具栏「刷新」按钮传 `refresh(true)`），且不重绘系统设置表单（设置区只在初始化与保存操作后局部刷新——保存调度只回写调度区，保存通知只重绘通知区，避免覆盖正在编辑的内容）；60 秒轮询会带缓存调用 `loadBalances(false)`，缓存过期后顺带刷新余额，带 `pollBusy` 互斥防止上一轮未完成时叠加，并在列表数据与签到忙碌状态均未变化时跳过整表重绘，出错后清空渲染快照保证恢复时重绘。
@@ -139,7 +140,7 @@ auto-checkin-server/
 | GET | `/api/status` | 调度状态 `{ enabled, scheduleTime, retryIntervalMinutes, maxAttempts, nextRunAt, pending }` |
 | GET | `/api/health` | 健康检查 `{ ok, version, uptime, pid, schedulerEnabled }`（不含任何凭证信息） |
 | GET | `/api/platforms` | 已注册平台元信息与 `credentialSchema` |
-| GET | `/api/accounts` | 账号列表（按适配器 schema 通用脱敏，含 `lastCheckin` 与 `lastBalance`） |
+| GET | `/api/accounts` | 账号列表（按适配器 schema 通用脱敏，含 `lastCheckin`、`lastBalance` 与 `checkedToday`「今天是否已签」） |
 | GET | `/api/balances` | 查询各账号积分/额度余额（仅实现 `fetchBalance` 的平台），结果写回账号 `lastBalance`；默认 10 分钟缓存，`?force=1` 强制刷新 |
 | POST | `/api/accounts` | 通用添加账号 `{ platform, name?, credential }`（按 schema 校验并去重） |
 | PUT | `/api/accounts/:id` | 更新已有账号 `{ name?, credential? }`（判重排除自身，冲突返回 409） |
